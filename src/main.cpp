@@ -81,7 +81,7 @@ struct PlayerState {
   double prog = 0;
   double tickTime = 0;
   bool isDead = false;
-  math_ceiling::CriticallyDampedSpring2D visualSpring;
+    math_ceiling::HybridQuinticSpring2D visualSpring;
 };
 
 static void syncFakePlayer(PlayerObject *fake, PlayerObject *real) {
