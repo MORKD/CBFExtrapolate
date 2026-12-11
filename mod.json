@@ -1,4 +1,4 @@
-{
+Mod.json: {
 	"geode": "5.9.0",
 	"gd": {
 		"win": "2.2081",
@@ -8,9 +8,9 @@
 	},
 	"id": "square3ang.cbfextrapolate",
 	"name": "CBF Extrapolate",
-	"version": "v2.3.6",
+	"version": "v2.4.0",
 	"developer": "square3ang",
-	"description": "Frame extrapolation for smoother rendering.",
+	"description": "Frame extrapolation with Critically Damped Spring, Cubic Hermite rotation, and Quintic Hermite camera smoothing.",
 	"dependencies": {
 		"syzzi.click_between_frames": {
 			"version": ">=v1.0.5",
@@ -35,6 +35,30 @@
 			"description": "Disables CBF Extrapolate features.",
 			"type": "bool",
 			"default": false
+		},
+		"spring-halflife": {
+			"name": "Anti-Snap Spring Half-Life (ms)",
+			"description": "Absorbs 1ms CBF/collision micro-errors without teleporting. Lower = snappier, Higher = smoother.",
+			"type": "float",
+			"default": 2.2,
+			"min": 0.5,
+			"max": 8.0,
+			"control": {
+				"slider": true,
+				"slider-step": 0.1
+			}
+		},
+		"rotation-hermite": {
+			"name": "Cubic Hermite Rotation",
+			"description": "Applies C1 velocity-matched spline smoothing to Ship, Wave, and Cube rotation angles.",
+			"type": "bool",
+			"default": true
+		},
+		"camera-quintic": {
+			"name": "Quintic Hermite Camera (C2)",
+			"description": "Applies 5th-degree zero-jerk spline smoothing to camera movement for CS2 .dem replay fluidity.",
+			"type": "bool",
+			"default": true
 		}
 	}
 }
