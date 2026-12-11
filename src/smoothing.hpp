@@ -3,9 +3,43 @@
 #include <algorithm>
 #include <cmath>
 
+#ifdef GEODE_IS_IOS
+#include <QuartzCore/CABase.h>
+#endif
+
 using namespace geode::prelude;
 
 namespace math_ceiling {
+
+inline double getDisplayAlignedTimestamp(double baseTimestampSec) {
+#ifdef GEODE_IS_IOS
+  static double s_lastMediaTime = 0.0;
+  static double s_emaPeriod = 1.0 / 60.0;
+
+  double mediaNow = CACurrentMediaTime();
+  if (s_lastMediaTime > 0.0) {
+    double measuredDt = mediaNow - s_lastMediaTime;
+    if (measuredDt > 0.002 && measuredDt < 0.05) {
+      s_emaPeriod = s_emaPeriod * 0.90 + measuredDt * 0.10;
+    }
+  }
+  s_lastMediaTime = mediaNow;
+
+  double targetInterval =
+      static_cast<double>(CCDirector::sharedDirector()->getAnimationInterval());
+  double framePeriod = (targetInterval > 0.002 && targetInterval < 0.05)
+                           ? (s_emaPeriod * 0.7 + targetInterval * 0.3)
+                           : s_emaPeriod;
+
+  double phase = std::fmod(mediaNow, framePeriod);
+  double timeToNextScanout = framePeriod - phase;
+  double compensation =
+      std::clamp(timeToNextScanout * 0.5, 0.0, framePeriod * 0.5);
+  return baseTimestampSec + compensation;
+#else
+  return baseTimestampSec;
+#endif
+}
 
 inline float shortestAngleDelta(float fromDeg, float toDeg) {
   return std::fmod(toDeg - fromDeg + 540.f, 360.f) - 180.f;
@@ -52,44 +86,81 @@ inline CCPoint evalQuinticHermite2D(CCPoint p0, CCPoint v0, CCPoint a0,
       H0 * p0.y + H1 * v0.y + H2 * a0.y + H3 * p1.y + H4 * v1.y + H5 * a1.y);
 }
 
-struct CriticallyDampedSpring2D {
+struct HybridQuinticSpring2D {
   CCPoint offset = CCPoint(0.f, 0.f);
   CCPoint velocity = CCPoint(0.f, 0.f);
+  CCPoint prevVel = CCPoint(0.f, 0.f);
   CCPoint lastRenderedPos = CCPoint(0.f, 0.f);
   double lastRenderTimestamp = 0.0;
+  double bridgeStartTime = 0.0;
+  CCPoint bridgeP0 = CCPoint(0.f, 0.f);
+  CCPoint bridgeV0 = CCPoint(0.f, 0.f);
+  CCPoint bridgeA0 = CCPoint(0.f, 0.f);
+  bool bridging = false;
   bool initialized = false;
 
   void reset() {
     offset = CCPoint(0.f, 0.f);
     velocity = CCPoint(0.f, 0.f);
+    prevVel = CCPoint(0.f, 0.f);
     lastRenderedPos = CCPoint(0.f, 0.f);
     lastRenderTimestamp = 0.0;
+    bridgeStartTime = 0.0;
+    bridging = false;
     initialized = false;
   }
 
-  CCPoint filter(CCPoint targetPos, double nowSec, float halfLifeSec) {
+  CCPoint filter(CCPoint targetPos, CCPoint targetVel, double nowSec,
+                 float halfLifeSec) {
     if (!initialized) {
       lastRenderedPos = targetPos;
+      prevVel = targetVel;
       lastRenderTimestamp = nowSec;
       initialized = true;
       return targetPos;
     }
 
-    float dt =
-        static_cast<float>(std::clamp(nowSec - lastRenderTimestamp, 0.0, 0.05));
+    float dt = (float)(std::clamp(nowSec - lastRenderTimestamp, 0.0, 0.05));
     lastRenderTimestamp = nowSec;
 
     CCPoint frameJump = targetPos - (lastRenderedPos - offset);
     if (frameJump.getLengthSq() > 2025.f) {
       offset = CCPoint(0.f, 0.f);
       velocity = CCPoint(0.f, 0.f);
+      prevVel = targetVel;
       lastRenderedPos = targetPos;
+      bridging = false;
       return targetPos;
     }
 
     CCPoint residual = lastRenderedPos - targetPos;
-    if (residual.getLengthSq() > 0.0025f) {
-      offset = residual;
+    float resSq = residual.getLengthSq();
+
+    if (resSq > 0.0025f && !bridging && dt > 1e-6f) {
+      bridgeStartTime = nowSec - (double)dt;
+      bridgeP0 = lastRenderedPos;
+      bridgeV0 = prevVel;
+      bridgeA0 = (targetVel - prevVel) * (1.f / dt);
+      bridging = true;
+    }
+
+    float bridgeSpan = std::max(halfLifeSec * 1.35f, 0.0006f);
+    if (bridging) {
+      float elapsed = (float)(nowSec - bridgeStartTime);
+      if (elapsed < bridgeSpan && dt > 1e-6f) {
+        float u = elapsed / bridgeSpan;
+        CCPoint targetAcc = (targetVel - prevVel) * (1.f / dt);
+        CCPoint bridged =
+            evalQuinticHermite2D(bridgeP0, bridgeV0, bridgeA0, targetPos,
+                                 targetVel, targetAcc, u, bridgeSpan);
+        offset = bridged - targetPos;
+        lastRenderedPos = bridged;
+        prevVel = targetVel;
+        return bridged;
+      } else {
+        bridging = false;
+        offset = lastRenderedPos - targetPos;
+      }
     }
 
     if (offset.getLengthSq() > 1e-6f && dt > 0.f) {
@@ -107,6 +178,7 @@ struct CriticallyDampedSpring2D {
 
     CCPoint smoothed = targetPos + offset;
     lastRenderedPos = smoothed;
+    prevVel = targetVel;
     return smoothed;
   }
 };
@@ -138,7 +210,7 @@ struct CameraQuinticTracker {
 
     double dt = nowSec - lastTickTime;
     if (dt > 0.0005 && dt < 0.1) {
-      float fdt = static_cast<float>(dt);
+      float fdt = (float)(dt);
       CCPoint newVel = (objPos - prevObjPos) * (1.f / fdt);
       if ((objPos - prevObjPos).getLengthSq() > 14400.f) {
         currVel = CCPoint(0.f, 0.f);
