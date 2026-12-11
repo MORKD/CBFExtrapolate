@@ -1,4 +1,3 @@
-
 #pragma once
 #include <Geode/Geode.hpp>
 #include <algorithm>
@@ -48,21 +47,22 @@ inline CCPoint evalQuinticHermite2D(CCPoint p0, CCPoint v0, CCPoint a0,
   float H4 = T * (-4.f * t3 + 7.f * t4 - 3.f * t5);
   float H5 = 0.5f * T2 * (t3 - 2.f * t4 + t5);
 
-  return {H0 * p0.x + H1 * v0.x + H2 * a0.x + H3 * p1.x + H4 * v1.x + H5 * a1.x,
-          H0 * p0.y + H1 * v0.y + H2 * a0.y + H3 * p1.y + H4 * v1.y + H5 * a1.y};
+  return CCPoint(
+      H0 * p0.x + H1 * v0.x + H2 * a0.x + H3 * p1.x + H4 * v1.x + H5 * a1.x,
+      H0 * p0.y + H1 * v0.y + H2 * a0.y + H3 * p1.y + H4 * v1.y + H5 * a1.y);
 }
 
 struct CriticallyDampedSpring2D {
-  CCPoint offset = {0.f, 0.f};
-  CCPoint velocity = {0.f, 0.f};
-  CCPoint lastRenderedPos = {0.f, 0.f};
+  CCPoint offset = CCPoint(0.f, 0.f);
+  CCPoint velocity = CCPoint(0.f, 0.f);
+  CCPoint lastRenderedPos = CCPoint(0.f, 0.f);
   double lastRenderTimestamp = 0.0;
   bool initialized = false;
 
   void reset() {
-    offset = {0.f, 0.f};
-    velocity = {0.f, 0.f};
-    lastRenderedPos = {0.f, 0.f};
+    offset = CCPoint(0.f, 0.f);
+    velocity = CCPoint(0.f, 0.f);
+    lastRenderedPos = CCPoint(0.f, 0.f);
     lastRenderTimestamp = 0.0;
     initialized = false;
   }
@@ -81,8 +81,8 @@ struct CriticallyDampedSpring2D {
 
     CCPoint frameJump = targetPos - (lastRenderedPos - offset);
     if (frameJump.getLengthSq() > 2025.f) {
-      offset = {0.f, 0.f};
-      velocity = {0.f, 0.f};
+      offset = CCPoint(0.f, 0.f);
+      velocity = CCPoint(0.f, 0.f);
       lastRenderedPos = targetPos;
       return targetPos;
     }
@@ -101,8 +101,8 @@ struct CriticallyDampedSpring2D {
       velocity = (velocity - temp * omega) * expTerm;
       offset = (offset + temp) * expTerm;
     } else {
-      offset = {0.f, 0.f};
-      velocity = {0.f, 0.f};
+      offset = CCPoint(0.f, 0.f);
+      velocity = CCPoint(0.f, 0.f);
     }
 
     CCPoint smoothed = targetPos + offset;
@@ -112,18 +112,18 @@ struct CriticallyDampedSpring2D {
 };
 
 struct CameraQuinticTracker {
-  CCPoint prevObjPos = {0.f, 0.f};
-  CCPoint prevVel = {0.f, 0.f};
-  CCPoint currVel = {0.f, 0.f};
-  CCPoint currAcc = {0.f, 0.f};
+  CCPoint prevObjPos = CCPoint(0.f, 0.f);
+  CCPoint prevVel = CCPoint(0.f, 0.f);
+  CCPoint currVel = CCPoint(0.f, 0.f);
+  CCPoint currAcc = CCPoint(0.f, 0.f);
   double lastTickTime = 0.0;
   bool hasHistory = false;
 
   void reset() {
-    prevObjPos = {0.f, 0.f};
-    prevVel = {0.f, 0.f};
-    currVel = {0.f, 0.f};
-    currAcc = {0.f, 0.f};
+    prevObjPos = CCPoint(0.f, 0.f);
+    prevVel = CCPoint(0.f, 0.f);
+    currVel = CCPoint(0.f, 0.f);
+    currAcc = CCPoint(0.f, 0.f);
     lastTickTime = 0.0;
     hasHistory = false;
   }
@@ -141,8 +141,8 @@ struct CameraQuinticTracker {
       float fdt = static_cast<float>(dt);
       CCPoint newVel = (objPos - prevObjPos) * (1.f / fdt);
       if ((objPos - prevObjPos).getLengthSq() > 14400.f) {
-        currVel = {0.f, 0.f};
-        currAcc = {0.f, 0.f};
+        currVel = CCPoint(0.f, 0.f);
+        currAcc = CCPoint(0.f, 0.f);
       } else {
         currAcc = (newVel - prevVel) * (1.f / fdt);
         currVel = newVel;
