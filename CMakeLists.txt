@@ -31,4 +31,6 @@ setup_geode_mod(${PROJECT_NAME})
 
 if(IOS)
     target_compile_options(GeodeBindings PUBLIC -include fmod.hpp)
+    target_link_libraries(${PROJECT_NAME} PRIVATE "-framework QuartzCore")
 endif()
+
