@@ -703,16 +703,20 @@ class $modify(MyBGL, GJBaseGameLayer) {
       }
       player->m_isDead = false;
       g_extrapolating = false;
-    };
-      auto runPlayerVisualPipeline = [&](PlayerObject *realPlayer,
+    };    bool addedWaveTipP1 = false;
+    bool addedWaveTipP2 = false;
+
+    auto runPlayerVisualPipeline = [&](PlayerObject *realPlayer,
                                        PlayerObject *fakePlayer,
                                        PlayerState &state, bool isPlayer2,
                                        CCPoint &outOrigPos,
                                        CCPoint &outOrigRobPos,
-                                       float &outOrigRot, bool &outSimFlag) {
+                                       float &outOrigRot, bool &outSimFlag,
+                                       bool &outAddedWaveTip) {
       if (!realPlayer || !fakePlayer || state.lastTime == 0 || dead)
         return;
-      double tCurrent = getCurrentTimestamp();
+      double tCurrent =
+          math_ceiling::getDisplayAlignedTimestamp(getCurrentTimestamp());
       double timeScale = m_gameState.m_timeWarp;
       if (state.prevTime > 0.0001 && state.lastTime > state.prevTime &&
           state.lastDt > 0.0001f) {
@@ -759,12 +763,20 @@ class $modify(MyBGL, GJBaseGameLayer) {
           rawFakeRobPos.y = outOrigRobPos.y;
         }
 
-        CCPoint smoothedPos =
-            state.visualSpring.filter(rawFakePos, tCurrent, springHalfLifeSec);
+        CCPoint targetVel = CCPoint((float)(fakePlayer->getCurrentXVelocity()),
+                                    (float)(fakePlayer->m_yVelocity));
+        CCPoint smoothedPos = state.visualSpring.filter(
+            rawFakePos, targetVel, tCurrent, springHalfLifeSec);
         CCPoint springDelta = smoothedPos - rawFakePos;
 
         realPlayer->CCNode::setPosition(smoothedPos);
         realPlayer->m_position = rawFakeRobPos + springDelta;
+
+        if (realPlayer->m_isDart && realPlayer->m_waveTrail &&
+            realPlayer->m_waveTrail->m_pointArray) {
+          realPlayer->m_waveTrail->addPoint(smoothedPos);
+          outAddedWaveTip = true;
+        }
 
         if (g_enableRotHermite) {
           float targetRot = fakePlayer->getRotation();
@@ -779,17 +791,20 @@ class $modify(MyBGL, GJBaseGameLayer) {
     };
 
     runPlayerVisualPipeline(m_player1, m_fields->m_fakePlayer1, m_fields->p1,
-                            false, origP1, origP1Rob, origP1Rot, simulatedP1);
+                            false, origP1, origP1Rob, origP1Rot, simulatedP1,
+                            addedWaveTipP1);
     if (m_gameState.m_isDualMode) {
       runPlayerVisualPipeline(m_player2, m_fields->m_fakePlayer2, m_fields->p2,
-                              true, origP2, origP2Rob, origP2Rot, simulatedP2);
+                              true, origP2, origP2Rob, origP2Rot, simulatedP2,
+                              addedWaveTipP2);
     }
 
     bool cameraExtrapolated = false;
     CameraState camState;
 
     if (hasObj && !dead && hasP1 && m_fields->p1.lastTime != 0) {
-      double tCurrent = getCurrentTimestamp();
+      double tCurrent =
+          math_ceiling::getDisplayAlignedTimestamp(getCurrentTimestamp());
       double timeScale = m_gameState.m_timeWarp;
       if (m_fields->p1.prevTime > 0.0001 &&
           m_fields->p1.lastTime > m_fields->p1.prevTime &&
@@ -851,6 +866,18 @@ class $modify(MyBGL, GJBaseGameLayer) {
     }
 
     GJBaseGameLayer::visit();
+
+    if (hasP1 && addedWaveTipP1 && m_player1->m_waveTrail &&
+        m_player1->m_waveTrail->m_pointArray &&
+        m_player1->m_waveTrail->m_pointArray->count() > 0) {
+      m_player1->m_waveTrail->m_pointArray->removeLastObject();
+    }
+    if (hasP2 && addedWaveTipP2 && m_player2->m_waveTrail &&
+        m_player2->m_waveTrail->m_pointArray &&
+        m_player2->m_waveTrail->m_pointArray->count() > 0) {
+      m_player2->m_waveTrail->m_pointArray->removeLastObject();
+    }
+
 
     if (cameraExtrapolated) {
       restoreCameraState(camState);
