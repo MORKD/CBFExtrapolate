@@ -18,11 +18,8 @@ jobs:
         - name: Windows
           os: windows-latest
 
-        - name: macOS
-          os: macos-15
-
         - name: iOS
-          os: macos-15
+          os: ubuntu-latest
           target: iOS
 
         - name: Android32
@@ -60,9 +57,3 @@ jobs:
         with:
           name: Build Output
           path: ${{ steps.build.outputs.build-output }}
-
-      - name: Create Release
-        if: startsWith(github.ref, 'refs/tags/')
-        uses: softprops/action-gh-release@v2
-        with:
-          files: ${{ steps.build.outputs.build-output }}/*.geode
