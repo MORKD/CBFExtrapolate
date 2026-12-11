@@ -3,6 +3,9 @@ name: Build Geode Mod
 on:
   workflow_dispatch:
   push:
+    branches:
+      - master
+      - main
     tags:
       - "**"
 
@@ -63,4 +66,3 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: ${{ steps.build.outputs.build-output }}/*.geode
-
