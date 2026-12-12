@@ -1,15 +1,15 @@
 {
-	"geode": "5.9.0",
+	"geode": "5.11.2",
 	"gd": {
 		"win": "2.2081",
 		"mac": "2.2081",
 		"android": "2.2081",
 		"ios": "2.2081"
 	},
-	"id": "MORKD.cbfextrapolate",
+	"id": "morkd.cbfextrapolate",
 	"name": "CBF Extrapolate",
 	"version": "v2.4.0",
-	"developer": "square3ang",
+	"developer": "MORKD",
 	"description": "Frame extrapolation with Critically Damped Spring, Cubic Hermite rotation, and Quintic Hermite camera smoothing.",
 	"dependencies": {
 		"syzzi.click_between_frames": {
