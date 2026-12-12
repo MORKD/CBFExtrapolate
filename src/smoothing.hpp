@@ -11,7 +11,31 @@ using namespace geode::prelude;
 
 namespace math_ceiling {
 
-inline double getDisplayAlignedTimestamp(double baseTimestampSec) {
+struct Vec2d {
+  double x = 0.0;
+  double y = 0.0;
+
+  constexpr Vec2d() = default;
+  constexpr Vec2d(double x_, double y_) : x(x_), y(y_) {}
+  explicit Vec2d(const CCPoint &p)
+      : x(static_cast<double>(p.x)), y(static_cast<double>(p.y)) {}
+
+  constexpr Vec2d operator+(const Vec2d &o) const { return {x + o.x, y + o.y}; }
+  constexpr Vec2d operator-(const Vec2d &o) const { return {x - o.x, y - o.y}; }
+  constexpr Vec2d operator*(double s) const { return {x * s, y * s}; }
+  constexpr double lengthSq() const { return x * x + y * y; }
+  double length() const { return std::sqrt(lengthSq()); }
+  CCPoint toCCPoint() const {
+    return CCPoint(static_cast<float>(x), static_cast<float>(y));
+  }
+};
+
+struct DisplayTiming {
+  double alignedTimestamp = 0.0;
+  double framePeriod = 1.0 / 60.0;
+};
+
+inline DisplayTiming getDisplayAlignedTiming(double baseTimestampSec) {
 #ifdef GEODE_IS_IOS
   static double s_lastMediaTime = 0.0;
   static double s_emaPeriod = 1.0 / 60.0;
@@ -32,86 +56,122 @@ inline double getDisplayAlignedTimestamp(double baseTimestampSec) {
                            : s_emaPeriod;
 
   double phase = std::fmod(mediaNow, framePeriod);
+  if (phase < 0.0)
+    phase += framePeriod;
   double timeToNextScanout = framePeriod - phase;
+  // Exact 0ms scanout midpoint lock (1:1 hitbox-to-photon ground truth)
   double compensation =
-      std::clamp(timeToNextScanout * 0.5, 0.0, framePeriod * 0.5);
-  return baseTimestampSec + compensation;
+      std::clamp(timeToNextScanout * 0.50, 0.0, framePeriod * 0.50);
+  return {baseTimestampSec + compensation, framePeriod};
 #else
-  return baseTimestampSec;
+  double targetInterval =
+      static_cast<double>(CCDirector::sharedDirector()->getAnimationInterval());
+  double framePeriod = (targetInterval > 0.002 && targetInterval < 0.05)
+                           ? targetInterval
+                           : (1.0 / 60.0);
+  return {baseTimestampSec, framePeriod};
 #endif
 }
 
-inline float shortestAngleDelta(float fromDeg, float toDeg) {
-  return std::fmod(toDeg - fromDeg + 540.f, 360.f) - 180.f;
+inline double shortestAngleDelta(double fromDeg, double toDeg) {
+  double diff = std::fmod(toDeg - fromDeg + 540.0, 360.0);
+  if (diff < 0.0)
+    diff += 360.0;
+  return diff - 180.0;
 }
 
-inline float evalCubicHermiteAngle(float p0, float p1, float v0DegPerSec,
-                                   float v1DegPerSec, float t, float spanSec) {
-  t = std::clamp(t, 0.f, 1.f);
-  float t2 = t * t;
-  float t3 = t2 * t;
-  float dTheta = shortestAngleDelta(p0, p1);
-  float m0 = v0DegPerSec * spanSec;
-  float m1 = v1DegPerSec * spanSec;
+inline double evalCubicHermiteAngle(double p0, double p1, double v0DegPerSec,
+                                    double v1DegPerSec, double t,
+                                    double spanSec) {
+  if (spanSec <= 1e-7)
+    return p1;
+  t = std::clamp(t, 0.0, 1.0);
+  double t2 = t * t;
+  double t3 = t2 * t;
+  double dTheta = shortestAngleDelta(p0, p1);
+  double m0 = v0DegPerSec * spanSec;
+  double m1 = v1DegPerSec * spanSec;
 
-  float h10 = t3 - 2.f * t2 + t;
-  float h01 = -2.f * t3 + 3.f * t2;
-  float h11 = t3 - t2;
+  double h10 = t3 - 2.0 * t2 + t;
+  double h01 = -2.0 * t3 + 3.0 * t2;
+  double h11 = t3 - t2;
 
   return p0 + (h01 * dTheta) + (h10 * m0) + (h11 * m1);
 }
 
-inline CCPoint evalQuinticHermite2D(CCPoint p0, CCPoint v0, CCPoint a0,
-                                    CCPoint p1, CCPoint v1, CCPoint a1,
-                                    float t, float T) {
-  t = std::clamp(t, 0.f, 1.f);
-  if (T <= 1e-6f)
+inline Vec2d evalQuinticHermite2D(Vec2d p0, Vec2d v0, Vec2d a0, Vec2d p1,
+                                  Vec2d v1, Vec2d a1, double t, double T) {
+  t = std::clamp(t, 0.0, 1.0);
+  if (T <= 1e-9)
     return p1;
 
-  float t2 = t * t;
-  float t3 = t2 * t;
-  float t4 = t3 * t;
-  float t5 = t4 * t;
-  float T2 = T * T;
+  double t2 = t * t;
+  double t3 = t2 * t;
+  double t4 = t3 * t;
+  double t5 = t4 * t;
+  double T2 = T * T;
 
-  float H0 = 1.f - 10.f * t3 + 15.f * t4 - 6.f * t5;
-  float H1 = T * (t - 6.f * t3 + 8.f * t4 - 3.f * t5);
-  float H2 = 0.5f * T2 * (t2 - 3.f * t3 + 3.f * t4 - t5);
-  float H3 = 10.f * t3 - 15.f * t4 + 6.f * t5;
-  float H4 = T * (-4.f * t3 + 7.f * t4 - 3.f * t5);
-  float H5 = 0.5f * T2 * (t3 - 2.f * t4 + t5);
+  double H0 = 1.0 - 10.0 * t3 + 15.0 * t4 - 6.0 * t5;
+  double H1 = T * (t - 6.0 * t3 + 8.0 * t4 - 3.0 * t5);
+  double H2 = 0.5 * T2 * (t2 - 3.0 * t3 + 3.0 * t4 - t5);
+  double H3 = 10.0 * t3 - 15.0 * t4 + 6.0 * t5;
+  double H4 = T * (-4.0 * t3 + 7.0 * t4 - 3.0 * t5);
+  double H5 = 0.5 * T2 * (t3 - 2.0 * t4 + t5);
 
-  return CCPoint(
+  return {
       H0 * p0.x + H1 * v0.x + H2 * a0.x + H3 * p1.x + H4 * v1.x + H5 * a1.x,
-      H0 * p0.y + H1 * v0.y + H2 * a0.y + H3 * p1.y + H4 * v1.y + H5 * a1.y);
+      H0 * p0.y + H1 * v0.y + H2 * a0.y + H3 * p1.y + H4 * v1.y + H5 * a1.y};
+}
+
+inline double computeOptimalHalfLife(double errorLen, double velDeltaLen,
+                                     double framePeriodSec, double userBiasMs,
+                                     bool nearSolidBoundary) {
+  if (nearSolidBoundary)
+    return 0.00035;
+
+  double posShock = std::clamp(errorLen / 6.0, 0.0, 1.0);
+  double velShock = std::clamp(velDeltaLen / 900.0, 0.0, 1.0);
+  double shock = std::max(posShock, velShock);
+  double smoothShock = shock * shock * (3.0 - 2.0 * shock);
+
+  double minHl = 0.00035;
+  double maxHl = std::clamp(framePeriodSec * 0.22, 0.0012, 0.0045);
+
+  double biasScale = std::clamp(userBiasMs / 1.2, 0.35, 2.5);
+  double autoHl = (minHl + (maxHl - minHl) * smoothShock) * biasScale;
+
+  return std::clamp(autoHl, 0.00035, 0.0080);
 }
 
 struct HybridQuinticSpring2D {
-  CCPoint offset = CCPoint(0.f, 0.f);
-  CCPoint velocity = CCPoint(0.f, 0.f);
-  CCPoint prevVel = CCPoint(0.f, 0.f);
-  CCPoint lastRenderedPos = CCPoint(0.f, 0.f);
+  Vec2d offset{};
+  Vec2d velocity{};
+  Vec2d prevVel{};
+  Vec2d lastRenderedPos{};
   double lastRenderTimestamp = 0.0;
   double bridgeStartTime = 0.0;
-  CCPoint bridgeP0 = CCPoint(0.f, 0.f);
-  CCPoint bridgeV0 = CCPoint(0.f, 0.f);
-  CCPoint bridgeA0 = CCPoint(0.f, 0.f);
+  Vec2d bridgeP0{};
+  Vec2d bridgeV0{};
+  Vec2d bridgeA0{};
   bool bridging = false;
   bool initialized = false;
 
+  static constexpr double kLn2 = 0.69314718055994530941723212145818;
+
   void reset() {
-    offset = CCPoint(0.f, 0.f);
-    velocity = CCPoint(0.f, 0.f);
-    prevVel = CCPoint(0.f, 0.f);
-    lastRenderedPos = CCPoint(0.f, 0.f);
+    offset = {};
+    velocity = {};
+    prevVel = {};
+    lastRenderedPos = {};
     lastRenderTimestamp = 0.0;
     bridgeStartTime = 0.0;
     bridging = false;
     initialized = false;
   }
 
-  CCPoint filter(CCPoint targetPos, CCPoint targetVel, double nowSec,
-                 float halfLifeSec) {
+  Vec2d filter(Vec2d targetPos, Vec2d targetVel, Vec2d lookaheadVel,
+               double nowSec, double framePeriodSec, double userBiasMs,
+               bool nearSolidBoundary) {
     if (!initialized) {
       lastRenderedPos = targetPos;
       prevVel = targetVel;
@@ -120,37 +180,41 @@ struct HybridQuinticSpring2D {
       return targetPos;
     }
 
-    float dt = (float)(std::clamp(nowSec - lastRenderTimestamp, 0.0, 0.05));
+    double dt = std::clamp(nowSec - lastRenderTimestamp, 0.0, 0.05);
     lastRenderTimestamp = nowSec;
 
-    CCPoint frameJump = targetPos - (lastRenderedPos - offset);
-    if (frameJump.getLengthSq() > 2025.f) {
-      offset = CCPoint(0.f, 0.f);
-      velocity = CCPoint(0.f, 0.f);
+    Vec2d predictedPos = lastRenderedPos + prevVel * dt;
+    Vec2d predictionError = predictedPos - targetPos;
+    double errSq = predictionError.lengthSq();
+
+    if (errSq > 2025.0) {
+      offset = {};
+      velocity = {};
       prevVel = targetVel;
       lastRenderedPos = targetPos;
       bridging = false;
       return targetPos;
     }
 
-    CCPoint residual = lastRenderedPos - targetPos;
-    float resSq = residual.getLengthSq();
+    double halfLifeSec = computeOptimalHalfLife(
+        std::sqrt(errSq), (targetVel - prevVel).length(), framePeriodSec,
+        userBiasMs, nearSolidBoundary);
 
-    if (resSq > 0.0025f && !bridging && dt > 1e-6f) {
-      bridgeStartTime = nowSec - (double)dt;
+    if (errSq > 0.0025 && !bridging && dt > 1e-7 && !nearSolidBoundary) {
+      bridgeStartTime = nowSec - dt;
       bridgeP0 = lastRenderedPos;
       bridgeV0 = prevVel;
-      bridgeA0 = (targetVel - prevVel) * (1.f / dt);
+      bridgeA0 = (targetVel - prevVel) * (1.0 / dt);
       bridging = true;
     }
 
-    float bridgeSpan = std::max(halfLifeSec * 1.35f, 0.0006f);
-    if (bridging) {
-      float elapsed = (float)(nowSec - bridgeStartTime);
-      if (elapsed < bridgeSpan && dt > 1e-6f) {
-        float u = elapsed / bridgeSpan;
-        CCPoint targetAcc = (targetVel - prevVel) * (1.f / dt);
-        CCPoint bridged =
+    double bridgeSpan = std::max(halfLifeSec * 1.35, 0.0005);
+    if (bridging && !nearSolidBoundary) {
+      double elapsed = nowSec - bridgeStartTime;
+      if (elapsed < bridgeSpan && dt > 1e-7) {
+        double u = elapsed / bridgeSpan;
+        Vec2d targetAcc = (lookaheadVel - targetVel) * 240.0;
+        Vec2d bridged =
             evalQuinticHermite2D(bridgeP0, bridgeV0, bridgeA0, targetPos,
                                  targetVel, targetAcc, u, bridgeSpan);
         offset = bridged - targetPos;
@@ -161,22 +225,24 @@ struct HybridQuinticSpring2D {
         bridging = false;
         offset = lastRenderedPos - targetPos;
       }
+    } else if (nearSolidBoundary) {
+      bridging = false;
     }
 
-    if (offset.getLengthSq() > 1e-6f && dt > 0.f) {
-      float hl = std::max(halfLifeSec, 0.0004f);
-      float omega = 0.69314718f / hl;
-      float expTerm = std::exp(-omega * dt);
+    if (offset.lengthSq() > 1e-12 && dt > 0.0) {
+      double hl = std::max(halfLifeSec, 0.00035);
+      double omega = kLn2 / hl;
+      double expTerm = std::exp(-omega * dt);
 
-      CCPoint temp = (velocity + offset * omega) * dt;
+      Vec2d temp = (velocity + offset * omega) * dt;
       velocity = (velocity - temp * omega) * expTerm;
       offset = (offset + temp) * expTerm;
     } else {
-      offset = CCPoint(0.f, 0.f);
-      velocity = CCPoint(0.f, 0.f);
+      offset = {};
+      velocity = {};
     }
 
-    CCPoint smoothed = targetPos + offset;
+    Vec2d smoothed = targetPos + offset;
     lastRenderedPos = smoothed;
     prevVel = targetVel;
     return smoothed;
@@ -184,23 +250,24 @@ struct HybridQuinticSpring2D {
 };
 
 struct CameraQuinticTracker {
-  CCPoint prevObjPos = CCPoint(0.f, 0.f);
-  CCPoint prevVel = CCPoint(0.f, 0.f);
-  CCPoint currVel = CCPoint(0.f, 0.f);
-  CCPoint currAcc = CCPoint(0.f, 0.f);
+  Vec2d prevObjPos{};
+  Vec2d prevVel{};
+  Vec2d currVel{};
+  Vec2d currAcc{};
   double lastTickTime = 0.0;
   bool hasHistory = false;
 
   void reset() {
-    prevObjPos = CCPoint(0.f, 0.f);
-    prevVel = CCPoint(0.f, 0.f);
-    currVel = CCPoint(0.f, 0.f);
-    currAcc = CCPoint(0.f, 0.f);
+    prevObjPos = {};
+    prevVel = {};
+    currVel = {};
+    currAcc = {};
     lastTickTime = 0.0;
     hasHistory = false;
   }
 
-  void recordBaseTick(CCPoint objPos, double nowSec) {
+  void recordBaseTick(CCPoint objPosCC, double nowSec) {
+    Vec2d objPos(objPosCC);
     if (!hasHistory) {
       prevObjPos = objPos;
       lastTickTime = nowSec;
@@ -210,13 +277,12 @@ struct CameraQuinticTracker {
 
     double dt = nowSec - lastTickTime;
     if (dt > 0.0005 && dt < 0.1) {
-      float fdt = (float)(dt);
-      CCPoint newVel = (objPos - prevObjPos) * (1.f / fdt);
-      if ((objPos - prevObjPos).getLengthSq() > 14400.f) {
-        currVel = CCPoint(0.f, 0.f);
-        currAcc = CCPoint(0.f, 0.f);
+      Vec2d newVel = (objPos - prevObjPos) * (1.0 / dt);
+      if ((objPos - prevObjPos).lengthSq() > 14400.0) {
+        currVel = {};
+        currAcc = {};
       } else {
-        currAcc = (newVel - prevVel) * (1.f / fdt);
+        currAcc = (newVel - prevVel) * (1.0 / dt);
         currVel = newVel;
       }
       prevVel = currVel;
