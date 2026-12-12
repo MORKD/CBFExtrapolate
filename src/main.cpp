@@ -252,7 +252,7 @@ class $modify(MyBGL, GJBaseGameLayer) {
     s.skipCameraShake = m_skipCameraShake;
     s.cameraWidth = m_cameraWidth;
     s.cameraHeight = m_cameraHeight;
-s.cameraUnzoomedX = m_cameraUnzoomedX;
+   s.cameraUnzoomedX = m_cameraUnzoomedX;
 s.halfCameraWidth = m_halfCameraWidth;
 s.unk31f8 = m_unk31f8;
 s.unk322a = m_unk322a;
