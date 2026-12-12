@@ -247,914 +247,1014 @@ class $modify(MyBGL, GJBaseGameLayer) {
     s.cameraHeightOffset = m_cameraHeightOffset;
     s.cameraUnzoomedHeightOffset = m_cameraUnzoomedHeightOffset;
     s.targetCameraHeightOffset = m_targetCameraHeightOffset;
-    s.calculateTargetHeightOffset = m_calculateTargetHeightOffset;
+        s.calculateTargetHeightOffset = m_calculateTargetHeightOffset;
     s.staticCameraShake = m_staticCameraShake;
     s.skipCameraShake = m_skipCameraShake;
     s.cameraWidth = m_cameraWidth;
     s.cameraHeight = m_cameraHeight;
-   s.cameraUnzoomedX = m_cameraUnzoomedX;
-s.halfCameraWidth = m_halfCameraWidth;
-s.unk31f8 = m_unk31f8;
-s.unk322a = m_unk322a;
-s.cameraPosition = m_gameState.m_cameraPosition;
-s.cameraOffset = m_gameState.m_cameraOffset;
-s.cameraZoom = m_gameState.m_cameraZoom;
-s.cameraAngle = m_gameState.m_cameraAngle;
-return s;
-}
-void restoreCameraState(const CameraState &s) {
-m_cameraFlip = s.cameraFlip;
-m_cameraWidthOffset = s.cameraWidthOffset;
-m_cameraHeightOffset = s.cameraHeightOffset;
-m_cameraUnzoomedHeightOffset = s.cameraUnzoomedHeightOffset;
-m_targetCameraHeightOffset = s.targetCameraHeightOffset;
-m_calculateTargetHeightOffset = s.calculateTargetHeightOffset;
-m_staticCameraShake = s.staticCameraShake;
-m_skipCameraShake = s.skipCameraShake;
-m_cameraWidth = s.cameraWidth;
-m_cameraHeight = s.cameraHeight;
-m_cameraUnzoomedX = s.cameraUnzoomedX;
-m_halfCameraWidth = s.halfCameraWidth;
-m_unk31f8 = s.unk31f8;
-m_unk322a = s.unk322a;
-m_gameState.m_cameraPosition = s.cameraPosition;
-m_gameState.m_cameraOffset = s.cameraOffset;
-m_gameState.m_cameraZoom = s.cameraZoom;
-m_gameState.m_cameraAngle = s.cameraAngle;
-}
-struct GroundState {
-float x, y, scaleX, scaleY, rotation, offset, unk;
-bool showGround, showGround1, showGround2, cameraRotated;
+    s.cameraUnzoomedX = m_cameraUnzoomedX;
+    s.halfCameraWidth = m_halfCameraWidth;
+    s.unk31f8 = m_unk31f8;
+    s.unk322a = m_unk322a;
+    s.cameraPosition = m_gameState.m_cameraPosition;
+    s.cameraOffset = m_gameState.m_cameraOffset;
+    s.cameraZoom = m_gameState.m_cameraZoom;
+    s.cameraAngle = m_gameState.m_cameraAngle;
+    return s;
+  }
+
+  void restoreCameraState(const CameraState &s) {
+    m_cameraFlip = s.cameraFlip;
+    m_cameraWidthOffset = s.cameraWidthOffset;
+    m_cameraHeightOffset = s.cameraHeightOffset;
+    m_cameraUnzoomedHeightOffset = s.cameraUnzoomedHeightOffset;
+    m_targetCameraHeightOffset = s.targetCameraHeightOffset;
+    m_calculateTargetHeightOffset = s.calculateTargetHeightOffset;
+    m_staticCameraShake = s.staticCameraShake;
+    m_skipCameraShake = s.skipCameraShake;
+    m_cameraWidth = s.cameraWidth;
+    m_cameraHeight = s.cameraHeight;
+    m_cameraUnzoomedX = s.cameraUnzoomedX;
+    m_halfCameraWidth = s.halfCameraWidth;
+    m_unk31f8 = s.unk31f8;
+    m_unk322a = s.unk322a;
+    m_gameState.m_cameraPosition = s.cameraPosition;
+    m_gameState.m_cameraOffset = s.cameraOffset;
+    m_gameState.m_cameraZoom = s.cameraZoom;
+    m_gameState.m_cameraAngle = s.cameraAngle;
+  }
+
+  struct GroundState {
+    float x, y, scaleX, scaleY, rotation, offset, unk;
+    bool showGround, showGround1, showGround2, cameraRotated;
+  };
+
+  GroundState saveGroundState(GJGroundLayer *g) {
+    GroundState s = {0};
+    if (g) {
+      s.x = g->getPositionX();
+      s.y = g->getPositionY();
+      s.scaleX = g->getScaleX();
+      s.scaleY = g->getScaleY();
+      s.rotation = g->getRotation();
+      s.offset = g->m_ground1Offset;
+      s.unk = g->m_unk1cc;
+      s.showGround = g->m_showGround;
+      s.showGround1 = g->m_showGround1;
+      s.showGround2 = g->m_showGround2;
+      s.cameraRotated = g->m_cameraRotated;
+    }
+    return s;
+  }
+
+  void restoreGroundState(GJGroundLayer *g, const GroundState &s) {
+    if (g) {
+      g->setPositionX(s.x);
+      g->setPositionY(s.y);
+      g->setScaleX(s.scaleX);
+      g->setScaleY(s.scaleY);
+      g->setRotation(s.rotation);
+      g->m_ground1Offset = s.offset;
+      g->m_unk1cc = s.unk;
+      g->m_showGround = s.showGround;
+      g->m_showGround1 = s.showGround1;
+      g->m_showGround2 = s.showGround2;
+      g->m_cameraRotated = s.cameraRotated;
+    }
+  }
+
+  struct SavedNodeState {
+    cocos2d::CCNode *node;
+    cocos2d::CCPoint position;
+    float rotation, scaleX, scaleY;
+    bool visible;
+    unsigned char opacity;
+    bool hasOpacity;
+  };
+
+  void saveNodePositionsRecursive(cocos2d::CCNode *node,
+                                  std::vector<SavedNodeState> &saved) {
+    if (!node)
+      return;
+    unsigned char opacity = 255;
+    bool hasOpacity = false;
+    if (auto rgba = dynamic_cast<cocos2d::CCRGBAProtocol *>(node)) {
+      opacity = rgba->getOpacity();
+      hasOpacity = true;
+    }
+    saved.push_back({node, node->getPosition(), node->getRotation(),
+                     node->getScaleX(), node->getScaleY(), node->isVisible(),
+                     opacity, hasOpacity});
+    if (node->getChildren()) {
+      for (auto *child :
+           geode::cocos::CCArrayExt<cocos2d::CCNode *>(node->getChildren())) {
+        saveNodePositionsRecursive(child, saved);
+      }
+    }
+  }
+
+  void collectAliveNodesRecursive(cocos2d::CCNode *node,
+                                  std::unordered_set<cocos2d::CCNode *> &alive) {
+    if (!node)
+      return;
+    alive.insert(node);
+    if (node->getChildren()) {
+      for (auto *child :
+           geode::cocos::CCArrayExt<cocos2d::CCNode *>(node->getChildren())) {
+        collectAliveNodesRecursive(child, alive);
+      }
+    }
+  }
+
+  void restoreNodePositions(const std::vector<SavedNodeState> &saved,
+                            cocos2d::CCNode *root) {
+    if (!root || saved.empty())
+      return;
+    m_fields->m_aliveNodes.clear();
+    collectAliveNodesRecursive(root, m_fields->m_aliveNodes);
+    for (const auto &state : saved) {
+      if (m_fields->m_aliveNodes.contains(state.node)) {
+        state.node->setPosition(state.position);
+        state.node->setRotation(state.rotation);
+        state.node->setScaleX(state.scaleX);
+        state.node->setScaleY(state.scaleY);
+        state.node->setVisible(state.visible);
+        if (state.hasOpacity) {
+          if (auto rgba = dynamic_cast<cocos2d::CCRGBAProtocol *>(state.node))
+            rgba->setOpacity(state.opacity);
+        }
+      }
+    }
+  }
+
+  struct Fields {
+    PlayerState p1;
+    PlayerState p2;
+    math_ceiling::CameraQuinticTracker camTracker;
+    PlayerObject *m_fakePlayer1 = nullptr;
+    PlayerObject *m_fakePlayer2 = nullptr;
+    bool m_enableSolidCollisions = true;
+    double m_teleportYOffset = 0.0;
+
+    std::vector<SavedNodeState> m_savedGroundChildren1;
+    std::vector<SavedNodeState> m_savedGroundChildren2;
+    std::vector<SavedNodeState> m_savedMiddleground;
+    std::unordered_set<cocos2d::CCNode *> m_aliveNodes;
+
+    ~Fields() {
+      cleanUpFakePlayer(m_fakePlayer1);
+      cleanUpFakePlayer(m_fakePlayer2);
+    }
+  };
+
+  static void onModify(auto &self) {
+    (void)self.setHookPriority("GJBaseGameLayer::update", Priority::VeryEarly);
+    (void)self.setHookPriority("GJBaseGameLayer::visit", Priority::VeryLate);
+    (void)self.setHookPriority("GJBaseGameLayer::flipGravity",
+                               Priority::VeryEarly);
+    (void)self.setHookPriority("GJBaseGameLayer::collisionCheckObjects",
+                               Priority::VeryEarly);
+    (void)self.setHookPriority("GJBaseGameLayer::teleportPlayer",
+                               Priority::VeryEarly);
+    (void)self.setHookPriority("GJBaseGameLayer::toggleFlipped",
+                               Priority::VeryEarly);
+  }
+
+  void flipGravity(PlayerObject *player, bool gravity, bool unk) {
+    if (g_softToggle) {
+      GJBaseGameLayer::flipGravity(player, gravity, unk);
+      return;
+    }
+    if (isFakePlayer(player))
+      phys::flipGravity(player, gravity);
+    else
+      GJBaseGameLayer::flipGravity(player, gravity, unk);
+  }
+
+  void teleportPlayer(TeleportPortalObject *obj, PlayerObject *player) {
+    if (g_softToggle) {
+      GJBaseGameLayer::teleportPlayer(obj, player);
+      return;
+    }
+    if (isFakePlayer(player)) {
+      double yBefore = player->getPositionY();
+      phys::teleportPlayer(this, obj, player);
+      m_fields->m_teleportYOffset += (player->getPositionY() - yBefore);
+    } else {
+      GJBaseGameLayer::teleportPlayer(obj, player);
+    }
+  }
+
+  void collisionCheckObjects(PlayerObject *player,
+                             gd::vector<GameObject *> *objects, int length,
+                             float dt) {
+    if (g_softToggle) {
+      GJBaseGameLayer::collisionCheckObjects(player, objects, length, dt);
+      return;
+    }
+    if (isFakePlayer(player))
+      phys::collisionCheckObjects(this, player, objects, length, dt,
+                                  m_fields->m_enableSolidCollisions);
+    else
+      GJBaseGameLayer::collisionCheckObjects(player, objects, length, dt);
+  }
+
+  void toggleFlipped(bool flip, bool noEffects) {
+    if (g_softToggle) {
+      GJBaseGameLayer::toggleFlipped(flip, noEffects);
+      return;
+    }
+    if (g_extrapolating)
+      return;
+    GJBaseGameLayer::toggleFlipped(flip, noEffects);
+  }
+
+  void update(float dt) override {
+    auto playLayer = geode::cast::typeinfo_cast<PlayLayer *>(this);
+    bool isPlatformer = (m_player1 && m_player1->m_isPlatformer) ||
+                        (m_player2 && m_player2->m_isPlatformer);
+    if (g_softToggle || !playLayer || isPlatformer) {
+      GJBaseGameLayer::update(dt);
+      return;
+    }
+
+    m_fields->p1.steps = 0;
+    m_fields->p2.steps = 0;
+    GJBaseGameLayer::update(dt);
+
+    if (m_objectLayer) {
+      m_fields->camTracker.recordBaseTick(m_objectLayer->getPosition(),
+      getCurrentTimestamp());
+    }
+    for (int i = 0; i < 2; ++i) {
+      auto &state = (i == 0) ? m_fields->p1 : m_fields->p2;
+      auto player = (i == 0) ? m_player1 : m_player2;
+      if (player) {
+        if (state.steps > 0) {
+          state.tickTime = state.lastDt;
+          state.lastSteps = state.steps;
+        } else {
+          state.lastSteps = 0;
+        }
+      }
+    }
+  }
+
+  PlayerObject *createFakePlayer(bool isPlayer2) {
+    auto player = PlayerObject::create(1, 1, this, this, true);
+    if (player) {
+      player->retain();
+      player->setVisible(false);
+      player->m_isSecondPlayer = isPlayer2;
+      player->m_playEffects = false;
+      this->addChild(player);
+    }
+    return player;
+  }
+
+  void visit() override {
+    auto playLayer = geode::cast::typeinfo_cast<PlayLayer *>(this);
+    if (!playLayer) {
+      GJBaseGameLayer::visit();
+      return;
+    }
+
+    bool isPlatformer = (m_player1 && m_player1->m_isPlatformer) ||
+                        (m_player2 && m_player2->m_isPlatformer);
+    bool paused = playLayer->getChildByType<PauseLayer>(0) != nullptr ||
+                  CCDirector::sharedDirector()
+                          ->getRunningScene()
+                          ->getChildByType<PauseLayer>(0) != nullptr;
+    if (g_softToggle || paused || isPlatformer || playLayer->isFlipping()) {
+      GJBaseGameLayer::visit();
+      return;
+    }
+
+    GJGameState origGameState = m_gameState;
+    auto origTweenActions = m_gameState.m_tweenActions;
+    auto origCameraOffset = m_gameState.m_cameraOffset;
+    auto origCameraZoom = m_gameState.m_cameraZoom;
+    auto origCameraAngle = m_gameState.m_cameraAngle;
+    auto origCameraPosition = m_gameState.m_cameraPosition;
+    bool origResetActiveObjects = m_resetActiveObjects;
+
+    bool hasCBF = !g_cbfSoftToggle || m_clickBetweenSteps;
+    bool origPlayerDied = m_playerDied;
+    bool hasP1 = m_player1 != nullptr;
+    bool hasP2 = m_player2 != nullptr;
+
+    if (m_objectLayer) {
+      if (hasP1) {
+        if (!m_fields->m_fakePlayer1 ||
+            m_fields->m_fakePlayer1->getParent() != this) {
+          cleanUpFakePlayer(m_fields->m_fakePlayer1);
+          m_fields->m_fakePlayer1 = createFakePlayer(false);
+        }
+        Bot::get()->trajectory().m_fakePlayer1 = m_fields->m_fakePlayer1;
+        Bot::get()->trajectory().unsafeInner()->m_fakePlayer1 =
+            m_fields->m_fakePlayer1;
+      }
+      if (hasP2) {
+        if (!m_fields->m_fakePlayer2 ||
+            m_fields->m_fakePlayer2->getParent() != this) {
+          cleanUpFakePlayer(m_fields->m_fakePlayer2);
+          m_fields->m_fakePlayer2 = createFakePlayer(true);
+        }
+        Bot::get()->trajectory().m_fakePlayer2 = m_fields->m_fakePlayer2;
+        Bot::get()->trajectory().unsafeInner()->m_fakePlayer2 =
+            m_fields->m_fakePlayer2;
+      }
+    }
+    Bot::get()->trajectory().deactivateAllRemembered();
+
+    CCPoint origP1 = {0, 0}, origP1Rob = {0, 0};
+    float origP1Rot = 0.f;
+    bool simulatedP1 = false;
+
+    CCPoint origP2 = {0, 0}, origP2Rob = {0, 0};
+    float origP2Rot = 0.f;
+    bool simulatedP2 = false;
+
+    bool hasObj = m_objectLayer != nullptr;
+    CCPoint origObj = hasObj ? m_objectLayer->getPosition() : CCPoint{0, 0};
+    float origObjScaleX = hasObj ? m_objectLayer->getScaleX() : 1.f;
+    float origObjScaleY = hasObj ? m_objectLayer->getScaleY() : 1.f;
+    float origObjRot = hasObj ? m_objectLayer->getRotation() : 0.f;
+
+    GroundState groundState1 = saveGroundState(m_groundLayer);
+    GroundState groundState2 = saveGroundState(m_groundLayer2);
+
+    m_fields->m_savedGroundChildren1.clear();
+    m_fields->m_savedGroundChildren2.clear();
+    m_fields->m_savedMiddleground.clear();
+    saveNodePositionsRecursive(m_groundLayer, m_fields->m_savedGroundChildren1);
+    saveNodePositionsRecursive(m_groundLayer2,
+                               m_fields->m_savedGroundChildren2);
+    saveNodePositionsRecursive(m_middleground, m_fields->m_savedMiddleground);
+
+    float origInShaderObjScaleX =
+        m_inShaderObjectLayer ? m_inShaderObjectLayer->getScaleX() : 1.f;
+    float origInShaderObjScaleY =
+        m_inShaderObjectLayer ? m_inShaderObjectLayer->getScaleY() : 1.f;
+    float origInShaderObjRot =
+        m_inShaderObjectLayer ? m_inShaderObjectLayer->getRotation() : 0.f;
+    CCPoint origInShaderObjPos = m_inShaderObjectLayer
+                                     ? m_inShaderObjectLayer->getPosition()
+                                     : CCPoint{0, 0};
+
+    float origAboveShaderObjScaleX =
+        m_aboveShaderObjectLayer ? m_aboveShaderObjectLayer->getScaleX() : 1.f;
+    float origAboveShaderObjScaleY =
+        m_aboveShaderObjectLayer ? m_aboveShaderObjectLayer->getScaleY() : 1.f;
+    float origAboveShaderObjRot = m_aboveShaderObjectLayer
+                                      ? m_aboveShaderObjectLayer->getRotation()
+                                      : 0.f;
+    CCPoint origAboveShaderObjPos =
+        m_aboveShaderObjectLayer ? m_aboveShaderObjectLayer->getPosition()
+                                 : CCPoint{0, 0};
+
+    bool hasBg = m_background != nullptr;
+    CCPoint origBgPos = hasBg ? m_background->getPosition() : CCPoint{0, 0};
+    float origBgScaleX = hasBg ? m_background->getScaleX() : 1.f;
+    float origBgScaleY = hasBg ? m_background->getScaleY() : 1.f;
+    float origBgRot = hasBg ? m_background->getRotation() : 0.f;
+
+    bool dead = m_playerDied;
+    auto timing = math_ceiling::getDisplayAlignedTiming(getCurrentTimestamp());
+
+    auto stepPlayerRange = [&](PlayerObject *player, PlayerState &state,
+                               double startTime, double endTime,
+                               double timeScale, bool &outHitSolid) {
+      double dtSeconds = std::max(0.0, endTime - startTime);
+      if (dtSeconds <= 0.0)
+        return;
+
+      g_extrapolating = true;
+      double remaining = dtSeconds * timeScale * 60.0;
+      while (remaining > 0.0) {
+        double currentStep = std::min(remaining, 0.25);
+        float delta = static_cast<float>(currentStep);
+
+        m_fields->m_enableSolidCollisions = true;
+        player->m_playEffects = false;
+        if (player->m_collisionLogTop)
+          player->m_collisionLogTop->removeAllObjects();
+        if (player->m_collisionLogBottom)
+          player->m_collisionLogBottom->removeAllObjects();
+        if (player->m_collisionLogLeft)
+          player->m_collisionLogLeft->removeAllObjects();
+        if (player->m_collisionLogRight)
+          player->m_collisionLogRight->removeAllObjects();
+
+        int origNoAutoJump = player->m_stateNoAutoJump;
+        int origDartSlide = player->m_stateDartSlide;
+        int origHitHead = player->m_stateHitHead;
+        int origFlipGravity = player->m_stateFlipGravity;
+
+        player->update(delta);
+
+        player->m_stateNoAutoJump = origNoAutoJump;
+        player->m_stateDartSlide = origDartSlide;
+        player->m_stateHitHead = origHitHead;
+        player->m_stateFlipGravity = origFlipGravity;
+
+        float yBefore = player->getPositionY();
+        double yVelBefore = player->m_yVelocity;
+        m_fields->m_teleportYOffset = 0.0;
+
+        this->checkCollisions(player, delta, true);
+        phys::checkSpawnObjects(this, player);
+
+        if (player->m_isOnGround || player->m_isOnSlope ||
+            player->m_stateDartSlide > 0 || player->m_lastCollisionTop > 0 ||
+            player->m_lastCollisionBottom > 0 ||
+            player->m_lastCollisionLeft > 0 ||
+            player->m_lastCollisionRight > 0) {
+          outHitSolid = true;
+        }
+
+        if (!player->m_isOnSlope && player->m_stateDartSlide <= 0) {
+          float pushOutY =
+              player->getPositionY() - yBefore - m_fields->m_teleportYOffset;
+          if (player->m_lastCollisionLeft > 0 ||
+              player->m_lastCollisionRight > 0) {
+            if ((pushOutY > 0.01f && yVelBefore > 0.05) ||
+                (pushOutY < -0.01f && yVelBefore < -0.05)) {
+              float targetY = yBefore + m_fields->m_teleportYOffset;
+              player->setPositionY(targetY);
+              player->m_position.y = targetY;
+              player->m_yVelocity = yVelBefore;
+            }
+          }
+        }
+        player->m_isDead = false;
+        remaining -= currentStep;
+      }
+      m_fields->m_enableSolidCollisions = true;
+      g_extrapolating = false;
+    };
+
+    auto extrapolatePlayer = [&](PlayerObject *player, PlayerState &state,
+                                 const auto &pendingClicks, double tCurrent,
+                                 double timeScale, bool &outHitSolid) {
+      auto sortedClicks = pendingClicks;
+      if (g_cbfSoftToggle && m_clickBetweenSteps) {
+        double stepDuration = (0.25 / 60.0) / timeScale;
+        for (auto &cmd : sortedClicks) {
+          double elapsed = std::max(0.0, cmd.m_timestamp - state.lastTime);
+          int stepIndex = static_cast<int>(elapsed / stepDuration);
+          cmd.m_timestamp = state.lastTime + (stepIndex + 0.5) * stepDuration;
+        }
+      }
+      std::sort(sortedClicks.begin(), sortedClicks.end(),
+                [](const auto &a, const auto &b) {
+                  return a.m_timestamp < b.m_timestamp;
+                });
+
+      double currentTime = state.lastTime;
+      state.isDead = false;
+
+      for (const auto &cmd : sortedClicks) {
+        if (cmd.m_timestamp > currentTime && cmd.m_timestamp < tCurrent) {
+          stepPlayerRange(player, state, currentTime, cmd.m_timestamp,
+                          timeScale, outHitSolid);
+          currentTime = cmd.m_timestamp;
+          g_extrapolating = true;
+          if (cmd.m_isPush)
+            extrapolatePushButton(player, cmd.m_button);
+          else
+            extrapolateReleaseButton(player, cmd.m_button);
+          g_extrapolating = false;
+        }
+      }
+      if (tCurrent > currentTime) {
+        stepPlayerRange(player, state, currentTime, tCurrent, timeScale,
+                        outHitSolid);
+      }
+      player->m_isDead = false;
+    };
+
+    bool addedWaveTipP1 = false;
+    bool addedWaveTipP2 = false;
+
+    auto runPlayerVisualPipeline = [&](PlayerObject *realPlayer,
+                                       PlayerObject *fakePlayer,
+                                       PlayerState &state, bool isPlayer2,
+                                       CCPoint &outOrigPos,
+                                       CCPoint &outOrigRobPos,
+                                       float &outOrigRot, bool &outSimFlag,
+                                       bool &outAddedWaveTip) {
+      if (!realPlayer || !fakePlayer || state.lastTime == 0.0 || dead)
+        return;
+
+      double tCurrent = timing.alignedTimestamp;
+      double timeScale = m_gameState.m_timeWarp;
+      if (state.prevTime > 0.0001 && state.lastTime > state.prevTime &&
+          state.lastDt > 0.0001f) {
+        double diff = state.lastTime - state.prevTime;
+        if (diff > 0.001)
+          timeScale = (state.lastDt / 60.0) / diff;
+      }
+      if (!std::isfinite(timeScale) || timeScale <= 0.0)
+        timeScale = 1.0;
+
+      double dtSeconds =
+          std::clamp(tCurrent - state.lastTime, 0.0, 0.025 / timeScale);
+      double tCurrentClamped = state.lastTime + dtSeconds;
+
+      if (dtSeconds >= 0.0 && dtSeconds < 2.0) {
+        auto pendingClicks = m_queuedButtons;
+        pendingClicks.clear();
+        if (hasCBF) {
+          bool isTwoPlayer =
+              m_levelSettings && m_levelSettings->m_twoPlayerMode;
+          for (const auto &cmd : m_queuedButtons) {
+            bool isTarget = isPlayer2 ? (cmd.m_isPlayer2 || !isTwoPlayer)
+                                      : (!cmd.m_isPlayer2 || !isTwoPlayer);
+            if (isTarget && cmd.m_timestamp > state.lastTime &&
+                cmd.m_timestamp <= tCurrentClamped) {
+              pendingClicks.push_back(cmd);
+            }
+          }
+        }
+
+        syncFakePlayer(fakePlayer, realPlayer);
+        outOrigPos = realPlayer->getPosition();
+        outOrigRobPos = realPlayer->m_position;
+        outOrigRot = realPlayer->getRotation();
+        outSimFlag = true;
+
+        bool hitSolid = false;
+        extrapolatePlayer(fakePlayer, state, pendingClicks, tCurrentClamped,
+                          timeScale, hitSolid);
+
+        auto rawFakePos = fakePlayer->getPosition();
+        auto rawFakeRobPos = fakePlayer->m_position;
+        if (realPlayer->m_stateDartSlide > 0 && !realPlayer->m_isOnSlope) {
+          rawFakePos.y = outOrigPos.y;
+          rawFakeRobPos.y = outOrigRobPos.y;
+        }
+
+        double targetRot = static_cast<double>(fakePlayer->getRotation());
+        math_ceiling::Vec2d targetPos64(static_cast<double>(rawFakePos.x),
+                                        static_cast<double>(rawFakePos.y));
+        math_ceiling::Vec2d targetVel64(fakePlayer->getCurrentXVelocity(),
+                                        fakePlayer->m_yVelocity);
+
+        bool nearSolidBoundary = hitSolid || realPlayer->m_isOnGround ||
+                                 realPlayer->m_isOnSlope ||
+                                 realPlayer->m_stateDartSlide > 0;
+        stepPlayerRange(fakePlayer, state, tCurrentClamped,
+                        tCurrentClamped + (1.0 / (240.0 * timeScale)),
+                        timeScale, nearSolidBoundary);
+        math_ceiling::Vec2d lookaheadVel64(fakePlayer->getCurrentXVelocity(),
+                                           fakePlayer->m_yVelocity);
+
+        math_ceiling::Vec2d smoothedPos64 = state.visualSpring.filter(
+            targetPos64, targetVel64, lookaheadVel64, tCurrent,
+            timing.framePeriod, g_springHalfLifeMs, nearSolidBoundary);
+
+        CCPoint smoothedPos = smoothedPos64.toCCPoint();
+        CCPoint springDelta = smoothedPos - rawFakePos;
+
+        realPlayer->CCNode::setPosition(smoothedPos);
+        realPlayer->m_position = rawFakeRobPos + springDelta;
+
+        if (realPlayer->m_isDart && realPlayer->m_waveTrail &&
+            realPlayer->m_waveTrail->m_pointArray) {
+          realPlayer->m_waveTrail->addPoint(smoothedPos);
+          outAddedWaveTip = true;
+        }
+
+        if (g_enableRotHermite) {
+          if (dtSeconds > 1e-4) {
+            double estRotVel1 =
+                math_ceiling::shortestAngleDelta(static_cast<double>(outOrigRot),
+                                                 targetRot) /
+                dtSeconds;
+            double smoothRot = math_ceiling::evalCubicHermiteAngle(
+                static_cast<double>(outOrigRot), targetRot, state.rotVel,
+                estRotVel1, 1.0, dtSeconds);
+            realPlayer->setRotation(static_cast<float>(smoothRot));
+          } else {
+            realPlayer->setRotation(static_cast<float>(targetRot));
+          }
+        }
+      }
+    };
+    runPlayerVisualPipeline(m_player1, m_fields->m_fakePlayer1, m_fields->p1,
+                            false, origP1, origP1Rob, origP1Rot, simulatedP1,
+                            addedWaveTipP1);
+    if (m_gameState.m_isDualMode) {
+      runPlayerVisualPipeline(m_player2, m_fields->m_fakePlayer2, m_fields->p2,
+                              true, origP2, origP2Rob, origP2Rot, simulatedP2,
+                              addedWaveTipP2);
+    }
+
+    bool cameraExtrapolated = false;
+    CameraState camState;
+
+    if (hasObj && !dead && hasP1 && m_fields->p1.lastTime != 0.0) {
+      double tCurrent = timing.alignedTimestamp;
+      double timeScale = m_gameState.m_timeWarp;
+      if (m_fields->p1.prevTime > 0.0001 &&
+          m_fields->p1.lastTime > m_fields->p1.prevTime &&
+          m_fields->p1.lastDt > 0.0001f) {
+        double diff = m_fields->p1.lastTime - m_fields->p1.prevTime;
+        if (diff > 0.001)
+          timeScale = (m_fields->p1.lastDt / 60.0) / diff;
+      }
+      if (!std::isfinite(timeScale) || timeScale <= 0.0)
+        timeScale = 1.0;
+
+      double dtSeconds =
+          std::clamp(tCurrent - m_fields->p1.lastTime, 0.0, 0.025 / timeScale);
+
+      if (dtSeconds >= 0.0 && dtSeconds < 2.0) {
+        camState = saveCameraState();
+        cameraExtrapolated = true;
+
+        float dtFloat = static_cast<float>(dtSeconds * timeScale);
+        auto filteredTweens = m_gameState.m_tweenActions;
+        filteredTweens.clear();
+        for (const auto &[actionID, tween] : m_gameState.m_tweenActions) {
+          if (actionID == 1 || actionID == 2 || actionID == 7 ||
+              (actionID >= 10 && actionID <= 19) || actionID == 21 ||
+              actionID == 22) {
+            filteredTweens[actionID] = tween;
+          }
+        }
+        m_gameState.m_tweenActions = filteredTweens;
+        m_gameState.updateTweenActions(dtFloat);
+
+        g_extrapolating = true;
+        this->updateCamera(dtFloat);
+        g_extrapolating = false;
+
+        double dtSec64 = dtSeconds * timeScale;
+        if (g_enableCamQuintic && m_fields->camTracker.hasHistory &&
+            dtSec64 > 1e-6) {
+          math_ceiling::Vec2d origObj64(origObj);
+          math_ceiling::Vec2d targetObj64(m_objectLayer->getPosition());
+          math_ceiling::Vec2d v1 = (targetObj64 - origObj64) * (1.0 / dtSec64);
+          math_ceiling::Vec2d a1 =
+              (v1 - m_fields->camTracker.currVel) * (1.0 / dtSec64);
+
+          math_ceiling::Vec2d quinticObj64 = math_ceiling::evalQuinticHermite2D(
+              origObj64, m_fields->camTracker.currVel,
+              m_fields->camTracker.currAcc, targetObj64, v1, a1, 1.0, dtSec64);
+
+          math_ceiling::Vec2d camCorrection64 = quinticObj64 - targetObj64;
+          if (camCorrection64.lengthSq() < 2500.0) {
+            CCPoint camCorrection = camCorrection64.toCCPoint();
+            m_objectLayer->setPosition(quinticObj64.toCCPoint());
+            if (m_inShaderObjectLayer)
+              m_inShaderObjectLayer->setPosition(
+                  m_inShaderObjectLayer->getPosition() + camCorrection);
+            if (m_aboveShaderObjectLayer)
+              m_aboveShaderObjectLayer->setPosition(
+                  m_aboveShaderObjectLayer->getPosition() + camCorrection);
+          }
+        }
+      }
+    }
+
+    GJBaseGameLayer::visit();
+
+    if (hasP1 && addedWaveTipP1 && m_player1->m_waveTrail &&
+        m_player1->m_waveTrail->m_pointArray &&
+        m_player1->m_waveTrail->m_pointArray->count() > 0) {
+      m_player1->m_waveTrail->m_pointArray->removeLastObject();
+    }
+    if (hasP2 && addedWaveTipP2 && m_player2->m_waveTrail &&
+        m_player2->m_waveTrail->m_pointArray &&
+        m_player2->m_waveTrail->m_pointArray->count() > 0) {
+      m_player2->m_waveTrail->m_pointArray->removeLastObject();
+    }
+
+    if (cameraExtrapolated) {
+      restoreCameraState(camState);
+      m_gameState = origGameState;
+      if (hasObj) {
+        m_objectLayer->setPosition(origObj);
+        m_objectLayer->setScaleX(origObjScaleX);
+        m_objectLayer->setScaleY(origObjScaleY);
+        m_objectLayer->setRotation(origObjRot);
+      }
+      restoreGroundState(m_groundLayer, groundState1);
+      restoreGroundState(m_groundLayer2, groundState2);
+      restoreNodePositions(m_fields->m_savedGroundChildren1, m_groundLayer);
+      restoreNodePositions(m_fields->m_savedGroundChildren2, m_groundLayer2);
+      restoreNodePositions(m_fields->m_savedMiddleground, m_middleground);
+      if (hasBg) {
+        m_background->setPosition(origBgPos);
+        m_background->setScaleX(origBgScaleX);
+        m_background->setScaleY(origBgScaleY);
+        m_background->setRotation(origBgRot);
+      }
+      if (m_inShaderObjectLayer) {
+        m_inShaderObjectLayer->setPosition(origInShaderObjPos);
+        m_inShaderObjectLayer->setScaleX(origInShaderObjScaleX);
+        m_inShaderObjectLayer->setScaleY(origInShaderObjScaleY);
+        m_inShaderObjectLayer->setRotation(origInShaderObjRot);
+      }
+      if (m_aboveShaderObjectLayer) {
+        m_aboveShaderObjectLayer->setPosition(origAboveShaderObjPos);
+        m_aboveShaderObjectLayer->setScaleX(origAboveShaderObjScaleX);
+        m_aboveShaderObjectLayer->setScaleY(origAboveShaderObjScaleY);
+        m_aboveShaderObjectLayer->setRotation(origAboveShaderObjRot);
+      }
+    }
+
+    if (hasP1 && simulatedP1) {
+      m_player1->CCNode::setPosition(origP1);
+      m_player1->m_position = origP1Rob;
+      if (g_enableRotHermite)
+        m_player1->setRotation(origP1Rot);
+    }
+    if (hasP2 && simulatedP2) {
+      m_player2->CCNode::setPosition(origP2);
+      m_player2->m_position = origP2Rob;
+      if (g_enableRotHermite)
+        m_player2->setRotation(origP2Rot);
+    }
+
+    m_playerDied = origPlayerDied;
+    m_gameState.m_tweenActions = origTweenActions;
+    m_resetActiveObjects = origResetActiveObjects;
+    if (!cameraExtrapolated) {
+      m_gameState.m_cameraOffset = origCameraOffset;
+      m_gameState.m_cameraZoom = origCameraZoom;
+      m_gameState.m_cameraAngle = origCameraAngle;
+      m_gameState.m_cameraPosition = origCameraPosition;
+    }
+    m_fields->p1.steps = 0;
+    m_fields->p2.steps = 0;
+  }
 };
-GroundState saveGroundState(GJGroundLayer *g) {
-GroundState s = {0};
-if (g) {
-s.x = g->getPositionX();
-s.y = g->getPositionY();
-s.scaleX = g->getScaleX();
-s.scaleY = g->getScaleY();
-s.rotation = g->getRotation();
-s.offset = g->m_ground1Offset;
-s.unk = g->m_unk1cc;
-s.showGround = g->m_showGround;
-s.showGround1 = g->m_showGround1;
-s.showGround2 = g->m_showGround2;
-s.cameraRotated = g->m_cameraRotated;
-}
-return s;
-}
-void restoreGroundState(GJGroundLayer *g, const GroundState &s) {
-if (g) {
-g->setPositionX(s.x);
-g->setPositionY(s.y);
-g->setScaleX(s.scaleX);
-g->setScaleY(s.scaleY);
-g->setRotation(s.rotation);
-g->m_ground1Offset = s.offset;
-g->m_unk1cc = s.unk;
-g->m_showGround = s.showGround;
-g->m_showGround1 = s.showGround1;
-g->m_showGround2 = s.showGround2;
-g->m_cameraRotated = s.cameraRotated;
-}
-}
-struct SavedNodeState {
-cocos2d::CCNode *node;
-cocos2d::CCPoint position;
-float rotation, scaleX, scaleY;
-bool visible;
-unsigned char opacity;
-bool hasOpacity;
-};
-void saveNodePositionsRecursive(cocos2d::CCNode *node,
-std::vector &saved) {
-if (!node)
-return;
-unsigned char opacity = 255;
-bool hasOpacity = false;
-if (auto rgba = dynamic_cast<cocos2d::CCRGBAProtocol *>(node)) {
-opacity = rgba->getOpacity();
-hasOpacity = true;
-}
-saved.push_back({node, node->getPosition(), node->getRotation(),
-node->getScaleX(), node->getScaleY(), node->isVisible(),
-opacity, hasOpacity});
-if (node->getChildren()) {
-for (auto *child :
-geode::cocos::CCArrayExt<cocos2d::CCNode *>(node->getChildren())) {
-saveNodePositionsRecursive(child, saved);
-}
-}
-}
-void collectAliveNodesRecursive(cocos2d::CCNode *node,
-std::unordered_set<cocos2d::CCNode *> &alive) {
-if (!node)
-return;
-alive.insert(node);
-if (node->getChildren()) {
-for (auto *child :
-geode::cocos::CCArrayExt<cocos2d::CCNode *>(node->getChildren())) {
-collectAliveNodesRecursive(child, alive);
-}
-}
-}
-void restoreNodePositions(const std::vector &saved,
-cocos2d::CCNode *root) {
-if (!root || saved.empty())
-return;
-m_fields->m_aliveNodes.clear();
-collectAliveNodesRecursive(root, m_fields->m_aliveNodes);
-for (const auto &state : saved) {
-if (m_fields->m_aliveNodes.contains(state.node)) {
-state.node->setPosition(state.position);
-state.node->setRotation(state.rotation);
-state.node->setScaleX(state.scaleX);
-state.node->setScaleY(state.scaleY);
-state.node->setVisible(state.visible);
-if (state.hasOpacity) {
-if (auto rgba = dynamic_cast<cocos2d::CCRGBAProtocol *>(state.node))
-rgba->setOpacity(state.opacity);
-}
-}
-}
-}
-struct Fields {
-PlayerState p1;
-PlayerState p2;
-math_ceiling::CameraQuinticTracker camTracker;
-PlayerObject *m_fakePlayer1 = nullptr;
-PlayerObject *m_fakePlayer2 = nullptr;
-bool m_enableSolidCollisions = true;
-double m_teleportYOffset = 0.0;
-std::vector m_savedGroundChildren1;
-std::vector m_savedGroundChildren2;
-std::vector m_savedMiddleground;
-std::unordered_set<cocos2d::CCNode *> m_aliveNodes;
-~Fields() {
-cleanUpFakePlayer(m_fakePlayer1);
-cleanUpFakePlayer(m_fakePlayer2);
-}
-};
-static void onModify(auto &self) {
-(void)self.setHookPriority("GJBaseGameLayer::update", Priority::VeryEarly);
-(void)self.setHookPriority("GJBaseGameLayer::visit", Priority::VeryLate);
-(void)self.setHookPriority("GJBaseGameLayer::flipGravity",
-Priority::VeryEarly);
-(void)self.setHookPriority("GJBaseGameLayer::collisionCheckObjects",
-Priority::VeryEarly);
-(void)self.setHookPriority("GJBaseGameLayer::teleportPlayer",
-Priority::VeryEarly);
-(void)self.setHookPriority("GJBaseGameLayer::toggleFlipped",
-Priority::VeryEarly);
-}
-void flipGravity(PlayerObject *player, bool gravity, bool unk) {
-if (g_softToggle) {
-GJBaseGameLayer::flipGravity(player, gravity, unk);
-return;
-}
-if (isFakePlayer(player))
-phys::flipGravity(player, gravity);
-else
-GJBaseGameLayer::flipGravity(player, gravity, unk);
-}
-void teleportPlayer(TeleportPortalObject *obj, PlayerObject *player) {
-if (g_softToggle) {
-GJBaseGameLayer::teleportPlayer(obj, player);
-return;
-}
-if (isFakePlayer(player)) {
-double yBefore = player->getPositionY();
-phys::teleportPlayer(this, obj, player);
-m_fields->m_teleportYOffset += (player->getPositionY() - yBefore);
-} else {
-GJBaseGameLayer::teleportPlayer(obj, player);
-}
-}
-void collisionCheckObjects(PlayerObject *player,
-gd::vector<GameObject *> *objects, int length,
-float dt) {
-if (g_softToggle) {
-GJBaseGameLayer::collisionCheckObjects(player, objects, length, dt);
-return;
-}
-if (isFakePlayer(player))
-phys::collisionCheckObjects(this, player, objects, length, dt,
-m_fields->m_enableSolidCollisions);
-else
-GJBaseGameLayer::collisionCheckObjects(player, objects, length, dt);
-}
-void toggleFlipped(bool flip, bool noEffects) {
-if (g_softToggle) {
-GJBaseGameLayer::toggleFlipped(flip, noEffects);
-return;
-}
-if (g_extrapolating)
-return;
-GJBaseGameLayer::toggleFlipped(flip, noEffects);
-}
-void update(float dt) override {
-auto playLayer = geode::cast::typeinfo_cast<PlayLayer *>(this);
-bool isPlatformer = (m_player1 && m_player1->m_isPlatformer) ||
-(m_player2 && m_player2->m_isPlatformer);
-if (g_softToggle || !playLayer || isPlatformer) {
-GJBaseGameLayer::update(dt);
-return;
-}
-m_fields->p1.steps = 0;
-m_fields->p2.steps = 0;
-GJBaseGameLayer::update(dt);
-if (m_objectLayer) {
-m_fields->camTracker.recordBaseTick(m_objectLayer->getPosition(),
-getCurrentTimestamp());
-}
-for (int i = 0; i < 2; ++i) {
-auto &state = (i == 0) ? m_fields->p1 : m_fields->p2;
-auto player = (i == 0) ? m_player1 : m_player2;
-if (player) {
-if (state.steps > 0) {
-state.tickTime = state.lastDt;
-state.lastSteps = state.steps;
-} else {
-state.lastSteps = 0;
-}
-}
-}
-}
-PlayerObject *createFakePlayer(bool isPlayer2) {
-auto player = PlayerObject::create(1, 1, this, this, true);
-if (player) {
-player->retain();
-player->setVisible(false);
-player->m_isSecondPlayer = isPlayer2;
-player->m_playEffects = false;
-this->addChild(player);
-}
-return player;
-}
-void visit() override {
-auto playLayer = geode::cast::typeinfo_cast<PlayLayer *>(this);
-if (!playLayer) {
-GJBaseGameLayer::visit();
-return;
-}
-bool isPlatformer = (m_player1 && m_player1->m_isPlatformer) ||
-(m_player2 && m_player2->m_isPlatformer);
-bool paused = playLayer->getChildByType(0) != nullptr ||
-CCDirector::sharedDirector()
-->getRunningScene()
-->getChildByType(0) != nullptr;
-if (g_softToggle || paused || isPlatformer || playLayer->isFlipping()) {
-GJBaseGameLayer::visit();
-return;
-}
-GJGameState origGameState = m_gameState;
-auto origTweenActions = m_gameState.m_tweenActions;
-auto origCameraOffset = m_gameState.m_cameraOffset;
-auto origCameraZoom = m_gameState.m_cameraZoom;
-auto origCameraAngle = m_gameState.m_cameraAngle;
-auto origCameraPosition = m_gameState.m_cameraPosition;
-bool origResetActiveObjects = m_resetActiveObjects;
-bool hasCBF = !g_cbfSoftToggle || m_clickBetweenSteps;
-bool origPlayerDied = m_playerDied;
-bool hasP1 = m_player1 != nullptr;
-bool hasP2 = m_player2 != nullptr;
-if (m_objectLayer) {
-if (hasP1) {
-if (!m_fields->m_fakePlayer1 ||
-m_fields->m_fakePlayer1->getParent() != this) {
-cleanUpFakePlayer(m_fields->m_fakePlayer1);
-m_fields->m_fakePlayer1 = createFakePlayer(false);
-}
-Bot::get()->trajectory().m_fakePlayer1 = m_fields->m_fakePlayer1;
-Bot::get()->trajectory().unsafeInner()->m_fakePlayer1 =
-m_fields->m_fakePlayer1;
-}
-if (hasP2) {
-if (!m_fields->m_fakePlayer2 ||
-m_fields->m_fakePlayer2->getParent() != this) {
-cleanUpFakePlayer(m_fields->m_fakePlayer2);
-m_fields->m_fakePlayer2 = createFakePlayer(true);
-}
-Bot::get()->trajectory().m_fakePlayer2 = m_fields->m_fakePlayer2;
-Bot::get()->trajectory().unsafeInner()->m_fakePlayer2 =
-m_fields->m_fakePlayer2;
-}
-}
-Bot::get()->trajectory().deactivateAllRemembered();
-CCPoint origP1 = {0, 0}, origP1Rob = {0, 0};
-float origP1Rot = 0.f;
-bool simulatedP1 = false;
-CCPoint origP2 = {0, 0}, origP2Rob = {0, 0};
-float origP2Rot = 0.f;
-bool simulatedP2 = false;
-bool hasObj = m_objectLayer != nullptr;
-CCPoint origObj = hasObj ? m_objectLayer->getPosition() : CCPoint{0, 0};
-float origObjScaleX = hasObj ? m_objectLayer->getScaleX() : 1.f;
-float origObjScaleY = hasObj ? m_objectLayer->getScaleY() : 1.f;
-float origObjRot = hasObj ? m_objectLayer->getRotation() : 0.f;
-GroundState groundState1 = saveGroundState(m_groundLayer);
-GroundState groundState2 = saveGroundState(m_groundLayer2);
-m_fields->m_savedGroundChildren1.clear();
-m_fields->m_savedGroundChildren2.clear();
-m_fields->m_savedMiddleground.clear();
-saveNodePositionsRecursive(m_groundLayer, m_fields->m_savedGroundChildren1);
-saveNodePositionsRecursive(m_groundLayer2,
-m_fields->m_savedGroundChildren2);
-saveNodePositionsRecursive(m_middleground, m_fields->m_savedMiddleground);
-float origInShaderObjScaleX =
-m_inShaderObjectLayer ? m_inShaderObjectLayer->getScaleX() : 1.f;
-float origInShaderObjScaleY =
-m_inShaderObjectLayer ? m_inShaderObjectLayer->getScaleY() : 1.f;
-float origInShaderObjRot =
-m_inShaderObjectLayer ? m_inShaderObjectLayer->getRotation() : 0.f;
-CCPoint origInShaderObjPos = m_inShaderObjectLayer
-? m_inShaderObjectLayer->getPosition()
-: CCPoint{0, 0};
-float origAboveShaderObjScaleX =
-m_aboveShaderObjectLayer ? m_aboveShaderObjectLayer->getScaleX() : 1.f;
-float origAboveShaderObjScaleY =
-m_aboveShaderObjectLayer ? m_aboveShaderObjectLayer->getScaleY() : 1.f;
-float origAboveShaderObjRot = m_aboveShaderObjectLayer
-? m_aboveShaderObjectLayer->getRotation()
-: 0.f;
-CCPoint origAboveShaderObjPos =
-m_aboveShaderObjectLayer ? m_aboveShaderObjectLayer->getPosition()
-: CCPoint{0, 0};
-bool hasBg = m_background != nullptr;
-CCPoint origBgPos = hasBg ? m_background->getPosition() : CCPoint{0, 0};
-float origBgScaleX = hasBg ? m_background->getScaleX() : 1.f;
-float origBgScaleY = hasBg ? m_background->getScaleY() : 1.f;
-float origBgRot = hasBg ? m_background->getRotation() : 0.f;
-bool dead = m_playerDied;
-auto timing = math_ceiling::getDisplayAlignedTiming(getCurrentTimestamp());
-auto stepPlayerRange = [&](PlayerObject *player, PlayerState &state,
-double startTime, double endTime,
-double timeScale, bool &outHitSolid) {
-double dtSeconds = std::max(0.0, endTime - startTime);
-if (dtSeconds <= 0.0)
-return;
-g_extrapolating = true;
-double remaining = dtSeconds * timeScale * 60.0;
-while (remaining > 0.0) {
-double currentStep = std::min(remaining, 0.25);
-float delta = static_cast(currentStep);
-m_fields->m_enableSolidCollisions = true;
-player->m_playEffects = false;
-if (player->m_collisionLogTop)
-player->m_collisionLogTop->removeAllObjects();
-if (player->m_collisionLogBottom)
-player->m_collisionLogBottom->removeAllObjects();
-if (player->m_collisionLogLeft)
-player->m_collisionLogLeft->removeAllObjects();
-if (player->m_collisionLogRight)
-player->m_collisionLogRight->removeAllObjects();
-int origNoAutoJump = player->m_stateNoAutoJump;
-int origDartSlide = player->m_stateDartSlide;
-int origHitHead = player->m_stateHitHead;
-int origFlipGravity = player->m_stateFlipGravity;
-player->update(delta);
-player->m_stateNoAutoJump = origNoAutoJump;
-player->m_stateDartSlide = origDartSlide;
-player->m_stateHitHead = origHitHead;
-player->m_stateFlipGravity = origFlipGravity;
-float yBefore = player->getPositionY();
-double yVelBefore = player->m_yVelocity;
-m_fields->m_teleportYOffset = 0.0;
-this->checkCollisions(player, delta, true);
-phys::checkSpawnObjects(this, player);
-if (player->m_isOnGround || player->m_isOnSlope ||
-player->m_stateDartSlide > 0 || player->m_lastCollisionTop > 0 ||
-player->m_lastCollisionBottom > 0 ||
-player->m_lastCollisionLeft > 0 ||
-player->m_lastCollisionRight > 0) {
-outHitSolid = true;
-}
-if (!player->m_isOnSlope && player->m_stateDartSlide <= 0) {
-float pushOutY =
-player->getPositionY() - yBefore - m_fields->m_teleportYOffset;
-if (player->m_lastCollisionLeft > 0 ||
-player->m_lastCollisionRight > 0) {
-if ((pushOutY > 0.01f && yVelBefore > 0.05) ||
-(pushOutY < -0.01f && yVelBefore < -0.05)) {
-float targetY = yBefore + m_fields->m_teleportYOffset;
-player->setPositionY(targetY);
-player->m_position.y = targetY;
-player->m_yVelocity = yVelBefore;
-}
-}
-}
-player->m_isDead = false;
-remaining -= currentStep;
-}
-m_fields->m_enableSolidCollisions = true;
-g_extrapolating = false;
-};
-auto extrapolatePlayer = [&](PlayerObject *player, PlayerState &state,
-const auto &pendingClicks, double tCurrent,
-double timeScale, bool &outHitSolid) {
-auto sortedClicks = pendingClicks;
-if (g_cbfSoftToggle && m_clickBetweenSteps) {
-double stepDuration = (0.25 / 60.0) / timeScale;
-for (auto &cmd : sortedClicks) {
-double elapsed = std::max(0.0, cmd.m_timestamp - state.lastTime);
-int stepIndex = static_cast(elapsed / stepDuration);
-cmd.m_timestamp = state.lastTime + (stepIndex + 0.5) * stepDuration;
-}
-}
-std::sort(sortedClicks.begin(), sortedClicks.end(),
-[](const auto &a, const auto &b) {
-return a.m_timestamp < b.m_timestamp;
-});
-double currentTime = state.lastTime;
-state.isDead = false;
-for (const auto &cmd : sortedClicks) {
-if (cmd.m_timestamp > currentTime && cmd.m_timestamp < tCurrent) {
-stepPlayerRange(player, state, currentTime, cmd.m_timestamp,
-timeScale, outHitSolid);
-currentTime = cmd.m_timestamp;
-g_extrapolating = true;
-if (cmd.m_isPush)
-extrapolatePushButton(player, cmd.m_button);
-else
-extrapolateReleaseButton(player, cmd.m_button);
-g_extrapolating = false;
-}
-}
-if (tCurrent > currentTime) {
-stepPlayerRange(player, state, currentTime, tCurrent, timeScale,
-outHitSolid);
-}
-player->m_isDead = false;
-};
-bool addedWaveTipP1 = false;
-bool addedWaveTipP2 = false;
-auto runPlayerVisualPipeline = [&](PlayerObject *realPlayer,
-PlayerObject *fakePlayer,
-PlayerState &state, bool isPlayer2,
-CCPoint &outOrigPos,
-CCPoint &outOrigRobPos,
-float &outOrigRot, bool &outSimFlag,
-bool &outAddedWaveTip) {
-if (!realPlayer || !fakePlayer || state.lastTime == 0.0 || dead)
-return;
-double tCurrent = timing.alignedTimestamp;
-double timeScale = m_gameState.m_timeWarp;
-if (state.prevTime > 0.0001 && state.lastTime > state.prevTime &&
-state.lastDt > 0.0001f) {
-double diff = state.lastTime - state.prevTime;
-if (diff > 0.001)
-timeScale = (state.lastDt / 60.0) / diff;
-}
-if (!std::isfinite(timeScale) || timeScale <= 0.0)
-timeScale = 1.0;
-double dtSeconds =
-std::clamp(tCurrent - state.lastTime, 0.0, 0.025 / timeScale);
-double tCurrentClamped = state.lastTime + dtSeconds;
-if (dtSeconds >= 0.0 && dtSeconds < 2.0) {
-auto pendingClicks = m_queuedButtons;
-pendingClicks.clear();
-if (hasCBF) {
-bool isTwoPlayer =
-m_levelSettings && m_levelSettings->m_twoPlayerMode;
-for (const auto &cmd : m_queuedButtons) {
-bool isTarget = isPlayer2 ? (cmd.m_isPlayer2 || !isTwoPlayer)
-: (!cmd.m_isPlayer2 || !isTwoPlayer);
-if (isTarget && cmd.m_timestamp > state.lastTime &&
-cmd.m_timestamp <= tCurrentClamped) {
-pendingClicks.push_back(cmd);
-}
-}
-}
-syncFakePlayer(fakePlayer, realPlayer);
-outOrigPos = realPlayer->getPosition();
-outOrigRobPos = realPlayer->m_position;
-outOrigRot = realPlayer->getRotation();
-outSimFlag = true;
-bool hitSolid = false;
-extrapolatePlayer(fakePlayer, state, pendingClicks, tCurrentClamped,
-timeScale, hitSolid);
-auto rawFakePos = fakePlayer->getPosition();
-auto rawFakeRobPos = fakePlayer->m_position;
-if (realPlayer->m_stateDartSlide > 0 && !realPlayer->m_isOnSlope) {
-rawFakePos.y = outOrigPos.y;
-rawFakeRobPos.y = outOrigRobPos.y;
-}
-double targetRot = static_cast(fakePlayer->getRotation());
-math_ceiling::Vec2d targetPos64(static_cast(rawFakePos.x),
-static_cast(rawFakePos.y));
-math_ceiling::Vec2d targetVel64(fakePlayer->getCurrentXVelocity(),
-fakePlayer->m_yVelocity);
-bool nearSolidBoundary = hitSolid || realPlayer->m_isOnGround ||
-realPlayer->m_isOnSlope ||
-realPlayer->m_stateDartSlide > 0;
-stepPlayerRange(fakePlayer, state, tCurrentClamped,
-tCurrentClamped + (1.0 / (240.0 * timeScale)),
-timeScale, nearSolidBoundary);
-math_ceiling::Vec2d lookaheadVel64(fakePlayer->getCurrentXVelocity(),
-fakePlayer->m_yVelocity);
-math_ceiling::Vec2d smoothedPos64 = state.visualSpring.filter(
-targetPos64, targetVel64, lookaheadVel64, tCurrent,
-timing.framePeriod, g_springHalfLifeMs, nearSolidBoundary);
-CCPoint smoothedPos = smoothedPos64.toCCPoint();
-CCPoint springDelta = smoothedPos - rawFakePos;
-realPlayer->CCNode::setPosition(smoothedPos);
-realPlayer->m_position = rawFakeRobPos + springDelta;
-if (realPlayer->m_isDart && realPlayer->m_waveTrail &&
-realPlayer->m_waveTrail->m_pointArray) {
-realPlayer->m_waveTrail->addPoint(smoothedPos);
-outAddedWaveTip = true;
-}
-if (g_enableRotHermite) {
-if (dtSeconds > 1e-4) {
-double estRotVel1 =
-math_ceiling::shortestAngleDelta(static_cast(outOrigRot),
-targetRot) /
-dtSeconds;
-double smoothRot = math_ceiling::evalCubicHermiteAngle(
-static_cast(outOrigRot), targetRot, state.rotVel,
-estRotVel1, 1.0, dtSeconds);
-realPlayer->setRotation(static_cast(smoothRot));
-} else {
-realPlayer->setRotation(static_cast(targetRot));
-}
-}
-}
-};
-runPlayerVisualPipeline(m_player1, m_fields->m_fakePlayer1, m_fields->p1,
-false, origP1, origP1Rob, origP1Rot, simulatedP1,
-addedWaveTipP1);
-if (m_gameState.m_isDualMode) {
-runPlayerVisualPipeline(m_player2, m_fields->m_fakePlayer2, m_fields->p2,
-true, origP2, origP2Rob, origP2Rot, simulatedP2,
-addedWaveTipP2);
-}
-bool cameraExtrapolated = false;
-CameraState camState;
-if (hasObj && !dead && hasP1 && m_fields->p1.lastTime != 0.0) {
-double tCurrent = timing.alignedTimestamp;
-double timeScale = m_gameState.m_timeWarp;
-if (m_fields->p1.prevTime > 0.0001 &&
-m_fields->p1.lastTime > m_fields->p1.prevTime &&
-m_fields->p1.lastDt > 0.0001f) {
-double diff = m_fields->p1.lastTime - m_fields->p1.prevTime;
-if (diff > 0.001)
-timeScale = (m_fields->p1.lastDt / 60.0) / diff;
-}
-if (!std::isfinite(timeScale) || timeScale <= 0.0)
-timeScale = 1.0;
-double dtSeconds =
-std::clamp(tCurrent - m_fields->p1.lastTime, 0.0, 0.025 / timeScale);
-if (dtSeconds >= 0.0 && dtSeconds < 2.0) {
-camState = saveCameraState();
-cameraExtrapolated = true;
-float dtFloat = static_cast(dtSeconds * timeScale);
-auto filteredTweens = m_gameState.m_tweenActions;
-filteredTweens.clear();
-for (const auto &[actionID, tween] : m_gameState.m_tweenActions) {
-if (actionID == 1 || actionID == 2 || actionID == 7 ||
-(actionID >= 10 && actionID <= 19) || actionID == 21 ||
-actionID == 22) {
-filteredTweens[actionID] = tween;
-}
-}
-m_gameState.m_tweenActions = filteredTweens;
-m_gameState.updateTweenActions(dtFloat);
-g_extrapolating = true;
-this->updateCamera(dtFloat);
-g_extrapolating = false;
-double dtSec64 = dtSeconds * timeScale;
-if (g_enableCamQuintic && m_fields->camTracker.hasHistory &&
-dtSec64 > 1e-6) {
-math_ceiling::Vec2d origObj64(origObj);
-math_ceiling::Vec2d targetObj64(m_objectLayer->getPosition());
-math_ceiling::Vec2d v1 = (targetObj64 - origObj64) * (1.0 / dtSec64);
-math_ceiling::Vec2d a1 =
-(v1 - m_fields->camTracker.currVel) * (1.0 / dtSec64);
-math_ceiling::Vec2d quinticObj64 = math_ceiling::evalQuinticHermite2D(
-origObj64, m_fields->camTracker.currVel,
-m_fields->camTracker.currAcc, targetObj64, v1, a1, 1.0, dtSec64);
-math_ceiling::Vec2d camCorrection64 = quinticObj64 - targetObj64;
-if (camCorrection64.lengthSq() < 2500.0) {
-CCPoint camCorrection = camCorrection64.toCCPoint();
-m_objectLayer->setPosition(quinticObj64.toCCPoint());
-if (m_inShaderObjectLayer)
-m_inShaderObjectLayer->setPosition(
-m_inShaderObjectLayer->getPosition() + camCorrection);
-if (m_aboveShaderObjectLayer)
-m_aboveShaderObjectLayer->setPosition(
-m_aboveShaderObjectLayer->getPosition() + camCorrection);
-}
-}
-}
-}
-GJBaseGameLayer::visit();
-if (hasP1 && addedWaveTipP1 && m_player1->m_waveTrail &&
-m_player1->m_waveTrail->m_pointArray &&
-m_player1->m_waveTrail->m_pointArray->count() > 0) {
-m_player1->m_waveTrail->m_pointArray->removeLastObject();
-}
-if (hasP2 && addedWaveTipP2 && m_player2->m_waveTrail &&
-m_player2->m_waveTrail->m_pointArray &&
-m_player2->m_waveTrail->m_pointArray->count() > 0) {
-m_player2->m_waveTrail->m_pointArray->removeLastObject();
-}
-if (cameraExtrapolated) {
-restoreCameraState(camState);
-m_gameState = origGameState;
-if (hasObj) {
-m_objectLayer->setPosition(origObj);
-m_objectLayer->setScaleX(origObjScaleX);
-m_objectLayer->setScaleY(origObjScaleY);
-m_objectLayer->setRotation(origObjRot);
-}
-restoreGroundState(m_groundLayer, groundState1);
-restoreGroundState(m_groundLayer2, groundState2);
-restoreNodePositions(m_fields->m_savedGroundChildren1, m_groundLayer);
-restoreNodePositions(m_fields->m_savedGroundChildren2, m_groundLayer2);
-restoreNodePositions(m_fields->m_savedMiddleground, m_middleground);
-if (hasBg) {
-m_background->setPosition(origBgPos);
-m_background->setScaleX(origBgScaleX);
-m_background->setScaleY(origBgScaleY);
-m_background->setRotation(origBgRot);
-}
-if (m_inShaderObjectLayer) {
-m_inShaderObjectLayer->setPosition(origInShaderObjPos);
-m_inShaderObjectLayer->setScaleX(origInShaderObjScaleX);
-m_inShaderObjectLayer->setScaleY(origInShaderObjScaleY);
-m_inShaderObjectLayer->setRotation(origInShaderObjRot);
-}
-if (m_aboveShaderObjectLayer) {
-m_aboveShaderObjectLayer->setPosition(origAboveShaderObjPos);
-m_aboveShaderObjectLayer->setScaleX(origAboveShaderObjScaleX);
-m_aboveShaderObjectLayer->setScaleY(origAboveShaderObjScaleY);
-m_aboveShaderObjectLayer->setRotation(origAboveShaderObjRot);
-}
-}
-if (hasP1 && simulatedP1) {
-m_player1->CCNode::setPosition(origP1);
-m_player1->m_position = origP1Rob;
-if (g_enableRotHermite)
-m_player1->setRotation(origP1Rot);
-}
-if (hasP2 && simulatedP2) {
-m_player2->CCNode::setPosition(origP2);
-m_player2->m_position = origP2Rob;
-if (g_enableRotHermite)
-m_player2->setRotation(origP2Rot);
-}
-m_playerDied = origPlayerDied;
-m_gameState.m_tweenActions = origTweenActions;
-m_resetActiveObjects = origResetActiveObjects;
-if (!cameraExtrapolated) {
-m_gameState.m_cameraOffset = origCameraOffset;
-m_gameState.m_cameraZoom = origCameraZoom;
-m_gameState.m_cameraAngle = origCameraAngle;
-m_gameState.m_cameraPosition = origCameraPosition;
-}
-m_fields->p1.steps = 0;
-m_fields->p2.steps = 0;
-}
-};
+
 static bool isFakePlayer(PlayerObject *player) {
-return Bot::get()->trajectory().isFakePlayer(player);
+  return Bot::get()->trajectory().isFakePlayer(player);
 }
+
 class $modify(MyPlayer, PlayerObject) {
-static void onModify(auto &self) {
-(void)self.setHookPriority("PlayerObject::update", Priority::VeryEarly);
-(void)self.setHookPriorityPre("PlayerObject::playDeathEffect",
-Priority::First - 100);
-(void)self.setHookPriority("PlayerObject::ringJump", Priority::VeryEarly);
-(void)self.setHookPriority("PlayerObject::bumpPlayer", Priority::VeryEarly);
-(void)self.setHookPriority("PlayerObject::propellPlayer",
-Priority::VeryEarly);
-(void)self.setHookPriority("PlayerObject::startDashing",
-Priority::VeryEarly);
-(void)self.setHookPriority("PlayerObject::spiderTestJumpInternal",
-Priority::VeryEarly);
+  static void onModify(auto &self) {
+    (void)self.setHookPriority("PlayerObject::update", Priority::VeryEarly);
+    (void)self.setHookPriorityPre("PlayerObject::playDeathEffect",
+                                  Priority::First - 100);
+    (void)self.setHookPriority("PlayerObject::ringJump", Priority::VeryEarly);
+    (void)self.setHookPriority("PlayerObject::bumpPlayer", Priority::VeryEarly);
+    (void)self.setHookPriority("PlayerObject::propellPlayer",
+                               Priority::VeryEarly);
+    (void)self.setHookPriority("PlayerObject::startDashing",
+                               Priority::VeryEarly);
+    (void)self.setHookPriority("PlayerObject::spiderTestJumpInternal",
+                               Priority::VeryEarly);
 #ifdef GEODE_IS_WINDOWS
-(void)self.setHookPriority("PlayerObject::stopDashing",
-Priority::VeryEarly);
+    (void)self.setHookPriority("PlayerObject::stopDashing",
+                               Priority::VeryEarly);
 #endif
-}
-void ringJump(RingObject *ring, bool unk) {
-if (g_softToggle) {
-PlayerObject::ringJump(ring, unk);
-return;
-}
-if (isFakePlayer(this))
-phys::ringJump(this, ring);
-else
-PlayerObject::ringJump(ring, unk);
-}
-void bumpPlayer(float force, int objectType, bool playEffect,
-GameObject *object) {
-if (g_softToggle) {
-PlayerObject::bumpPlayer(force, objectType, playEffect, object);
-return;
-}
-if (isFakePlayer(this))
-phys::bumpPlayer(this, force, objectType, playEffect, object);
-else
-PlayerObject::bumpPlayer(force, objectType, playEffect, object);
-}
-void propellPlayer(float force, bool dontPlayEffect, int objectType) {
-if (g_softToggle) {
-PlayerObject::propellPlayer(force, dontPlayEffect, objectType);
-return;
-}
-if (isFakePlayer(this))
-phys::propellPlayer(this, force, dontPlayEffect, objectType);
-else
-PlayerObject::propellPlayer(force, dontPlayEffect, objectType);
-}
-void startDashing(DashRingObject *obj) {
-if (g_softToggle) {
-PlayerObject::startDashing(obj);
-return;
-}
-if (isFakePlayer(this))
-phys::startDashing(this, obj);
-else
-PlayerObject::startDashing(obj);
-}
+  }
+
+  void ringJump(RingObject *ring, bool unk) {
+    if (g_softToggle) {
+      PlayerObject::ringJump(ring, unk);
+      return;
+    }
+    if (isFakePlayer(this))
+      phys::ringJump(this, ring);
+    else
+      PlayerObject::ringJump(ring, unk);
+  }
+
+  void bumpPlayer(float force, int objectType, bool playEffect,
+                  GameObject *object) {
+    if (g_softToggle) {
+      PlayerObject::bumpPlayer(force, objectType, playEffect, object);
+      return;
+    }
+    if (isFakePlayer(this))
+      phys::bumpPlayer(this, force, objectType, playEffect, object);
+    else
+      PlayerObject::bumpPlayer(force, objectType, playEffect, object);
+  }
+
+  void propellPlayer(float force, bool dontPlayEffect, int objectType) {
+    if (g_softToggle) {
+      PlayerObject::propellPlayer(force, dontPlayEffect, objectType);
+      return;
+    }
+    if (isFakePlayer(this))
+      phys::propellPlayer(this, force, dontPlayEffect, objectType);
+    else
+      PlayerObject::propellPlayer(force, dontPlayEffect, objectType);
+  }
+
+  void startDashing(DashRingObject *obj) {
+    if (g_softToggle) {
+      PlayerObject::startDashing(obj);
+      return;
+    }
+    if (isFakePlayer(this))
+      phys::startDashing(this, obj);
+    else
+      PlayerObject::startDashing(obj);
+  }
+
 #ifdef GEODE_IS_WINDOWS
-void stopDashing() {
-if (g_softToggle) {
-PlayerObject::stopDashing();
-return;
-}
-if (isFakePlayer(this))
-phys::stopDashing(this);
-else
-PlayerObject::stopDashing();
-}
+  void stopDashing() {
+    if (g_softToggle) {
+      PlayerObject::stopDashing();
+      return;
+    }
+    if (isFakePlayer(this))
+      phys::stopDashing(this);
+    else
+      PlayerObject::stopDashing();
+  }
 #endif
-void playDeathEffect() {
-if (g_softToggle) {
-PlayerObject::playDeathEffect();
-return;
-}
-if (g_extrapolating || isFakePlayer(this))
-return;
-PlayerObject::playDeathEffect();
-}
-void update(float dt) override {
-if (g_softToggle || m_isPlatformer) {
-PlayerObject::update(dt);
-return;
-}
-auto gameLayer = this->m_gameLayer;
-MyBGL *myGL = nullptr;
-if (gameLayer && geode::cast::typeinfo_cast<PlayLayer *>(gameLayer))
-myGL = static_cast<MyBGL *>(gameLayer);
-if (isFakePlayer(this)) {
-PlayerObject::update(dt);
-this->m_isDead = false;
-return;
-}
-PlayerState *state = nullptr;
-if (myGL) {
-bool isP1 = (this == gameLayer->m_player1);
-state = &(isP1 ? myGL->m_fields->p1 : myGL->m_fields->p2);
-}
-CCPoint posBefore = this->getPosition();
-float rotBefore = this->getRotation();
-CCPoint velBefore = CCPoint(static_cast(this->getCurrentXVelocity()),
-static_cast(this->m_yVelocity));
-if (state && state->steps == 0) {
-state->prevTime = state->lastTime;
-state->lastPos = posBefore;
-state->prevVel = velBefore;
-state->lastRot = rotBefore;
-state->lastDt = 0;
-}
-PlayerObject::update(dt);
-if (state) {
-double now = getCurrentTimestamp();
-double dtSec = static_cast(dt) / 60.0;
-if (dtSec > 1e-6) {
-state->rotVel = math_ceiling::shortestAngleDelta(
-static_cast(rotBefore),
-static_cast(this->getRotation())) /
-dtSec;
-}
-state->lastTime = now;
-state->lastVel = CCPoint(static_cast(this->getCurrentXVelocity()),
-static_cast(this->m_yVelocity));
-state->lastDt += dt;
-state->steps++;
-}
-}
-void spiderTestJumpInternal(bool dynamic) {
-if (g_softToggle) {
-PlayerObject::spiderTestJumpInternal(dynamic);
-return;
-}
-if (isFakePlayer(this)) {
-double yBefore = this->getPositionY();
-PlayerObject::spiderTestJumpInternal(dynamic);
-auto gameLayer = this->m_gameLayer;
-if (gameLayer && geode::cast::typeinfo_cast<PlayLayer *>(gameLayer)) {
-static_cast<MyBGL *>(gameLayer)->m_fields->m_teleportYOffset +=
-(this->getPositionY() - yBefore);
-}
-} else {
-PlayerObject::spiderTestJumpInternal(dynamic);
-}
-}
+
+  void playDeathEffect() {
+    if (g_softToggle) {
+      PlayerObject::playDeathEffect();
+      return;
+    }
+    if (g_extrapolating || isFakePlayer(this))
+      return;
+    PlayerObject::playDeathEffect();
+  }
+
+  void update(float dt) override {
+    if (g_softToggle || m_isPlatformer) {
+      PlayerObject::update(dt);
+      return;
+    }
+    auto gameLayer = this->m_gameLayer;
+    MyBGL *myGL = nullptr;
+    if (gameLayer && geode::cast::typeinfo_cast<PlayLayer *>(gameLayer))
+      myGL = static_cast<MyBGL *>(gameLayer);
+
+    if (isFakePlayer(this)) {
+      PlayerObject::update(dt);
+      this->m_isDead = false;
+      return;
+    }
+
+    PlayerState *state = nullptr;
+    if (myGL) {
+      bool isP1 = (this == gameLayer->m_player1);
+      state = &(isP1 ? myGL->m_fields->p1 : myGL->m_fields->p2);
+    }
+
+    CCPoint posBefore = this->getPosition();
+    float rotBefore = this->getRotation();
+    CCPoint velBefore = CCPoint(static_cast<float>(this->getCurrentXVelocity()),
+                                static_cast<float>(this->m_yVelocity));
+
+    if (state && state->steps == 0) {
+      state->prevTime = state->lastTime;
+      state->lastPos = posBefore;
+      state->prevVel = velBefore;
+      state->lastRot = rotBefore;
+      state->lastDt = 0;
+    }
+
+    PlayerObject::update(dt);
+
+    if (state) {
+      double now = getCurrentTimestamp();
+      double dtSec = static_cast<double>(dt) / 60.0;
+      if (dtSec > 1e-6) {
+        state->rotVel = math_ceiling::shortestAngleDelta(
+                            static_cast<double>(rotBefore),
+                            static_cast<double>(this->getRotation())) /
+                        dtSec;
+      }
+      state->lastTime = now;
+      state->lastVel = CCPoint(static_cast<float>(this->getCurrentXVelocity()),
+                               static_cast<float>(this->m_yVelocity));
+      state->lastDt += dt;
+      state->steps++;
+    }
+  }
+
+  void spiderTestJumpInternal(bool dynamic) {
+    if (g_softToggle) {
+      PlayerObject::spiderTestJumpInternal(dynamic);
+      return;
+    }
+    if (isFakePlayer(this)) {
+      double yBefore = this->getPositionY();
+      PlayerObject::spiderTestJumpInternal(dynamic);
+      auto gameLayer = this->m_gameLayer;
+      if (gameLayer && geode::cast::typeinfo_cast<PlayLayer *>(gameLayer)) {
+        static_cast<MyBGL *>(gameLayer)->m_fields->m_teleportYOffset +=
+            (this->getPositionY() - yBefore);
+      }
+    } else {
+      PlayerObject::spiderTestJumpInternal(dynamic);
+    }
+  }
 };
+
 class $modify(MyPlayLayer, PlayLayer) {
-static void onModify(auto &self) {
-(void)self.setHookPriority("PlayLayer::init", Priority::VeryEarly);
-(void)self.setHookPriorityPre("PlayLayer::destroyPlayer",
-Priority::First - 100);
-(void)self.setHookPriority("PlayLayer::resetLevel", Priority::VeryEarly);
-(void)self.setHookPriority("PlayLayer::resetLevelFromStart",
-Priority::VeryEarly);
-(void)self.setHookPriority("PlayLayer::delayedResetLevel",
-Priority::VeryEarly);
-(void)self.setHookPriority("PlayLayer::fullReset", Priority::VeryEarly);
-}
-bool init(GJGameLevel *level, bool useReplay, bool dontCreateObjects) {
-return PlayLayer::init(level, useReplay, dontCreateObjects);
-}
-void resetExtrapolation() {
-auto myGL = static_cast<MyBGL *>(static_cast<GJBaseGameLayer *>(this));
-if (myGL) {
-myGL->m_fields->p1 = PlayerState();
-myGL->m_fields->p2 = PlayerState();
-myGL->m_fields->camTracker.reset();
-}
-}
-void destroyPlayer(PlayerObject *player, GameObject *object) override {
-if (g_softToggle) {
-PlayLayer::destroyPlayer(player, object);
-return;
-}
-auto myGL = static_cast<MyBGL *>(static_cast<GJBaseGameLayer *>(this));
-if (myGL && (player == myGL->m_fields->m_fakePlayer1 ||
-player == myGL->m_fields->m_fakePlayer2)) {
-return;
-}
-PlayLayer::destroyPlayer(player, object);
-}
-void resetLevel() override {
-PlayLayer::resetLevel();
-if (!g_softToggle)
-resetExtrapolation();
-}
-void loadFromCheckpoint(CheckpointObject *object) {
-PlayLayer::loadFromCheckpoint(object);
-if (!g_softToggle)
-resetExtrapolation();
-}
-void resetLevelFromStart() {
-PlayLayer::resetLevelFromStart();
-if (!g_softToggle)
-resetExtrapolation();
-}
-void delayedResetLevel() {
-PlayLayer::delayedResetLevel();
-if (!g_softToggle)
-resetExtrapolation();
-}
-void fullReset() {
-PlayLayer::fullReset();
-if (!g_softToggle)
-resetExtrapolation();
-}
+  static void onModify(auto &self) {
+    (void)self.setHookPriority("PlayLayer::init", Priority::VeryEarly);
+    (void)self.setHookPriorityPre("PlayLayer::destroyPlayer",
+                                  Priority::First - 100);
+    (void)self.setHookPriority("PlayLayer::resetLevel", Priority::VeryEarly);
+    (void)self.setHookPriority("PlayLayer::resetLevelFromStart",
+                               Priority::VeryEarly);
+    (void)self.setHookPriority("PlayLayer::delayedResetLevel",
+                               Priority::VeryEarly);
+    (void)self.setHookPriority("PlayLayer::fullReset", Priority::VeryEarly);
+  }
+
+  bool init(GJGameLevel *level, bool useReplay, bool dontCreateObjects) {
+    return PlayLayer::init(level, useReplay, dontCreateObjects);
+  }
+
+  void resetExtrapolation() {
+    auto myGL = static_cast<MyBGL *>(static_cast<GJBaseGameLayer *>(this));
+    if (myGL) {
+      myGL->m_fields->p1 = PlayerState();
+      myGL->m_fields->p2 = PlayerState();
+      myGL->m_fields->camTracker.reset();
+    }
+  }
+
+  void destroyPlayer(PlayerObject *player, GameObject *object) override {
+    if (g_softToggle) {
+      PlayLayer::destroyPlayer(player, object);
+      return;
+    }
+    auto myGL = static_cast<MyBGL *>(static_cast<GJBaseGameLayer *>(this));
+    if (myGL && (player == myGL->m_fields->m_fakePlayer1 ||
+                 player == myGL->m_fields->m_fakePlayer2)) {
+      return;
+    }
+    PlayLayer::destroyPlayer(player, object);
+  }
+
+  void resetLevel() override {
+    PlayLayer::resetLevel();
+    if (!g_softToggle)
+      resetExtrapolation();
+  }
+  void loadFromCheckpoint(CheckpointObject *object) {
+    PlayLayer::loadFromCheckpoint(object);
+    if (!g_softToggle)
+      resetExtrapolation();
+  }
+  void resetLevelFromStart() {
+    PlayLayer::resetLevelFromStart();
+    if (!g_softToggle)
+      resetExtrapolation();
+  }
+  void delayedResetLevel() {
+    PlayLayer::delayedResetLevel();
+    if (!g_softToggle)
+      resetExtrapolation();
+  }
+  void fullReset() {
+    PlayLayer::fullReset();
+    if (!g_softToggle)
+      resetExtrapolation();
+  }
 };
+
 class $modify(MyRingObject, RingObject) {
-void spawnCircle() {
-if (g_softToggle) {
-RingObject::spawnCircle();
-return;
-}
-if (!g_extrapolating)
-RingObject::spawnCircle();
-}
+  void spawnCircle() {
+    if (g_softToggle) {
+      RingObject::spawnCircle();
+      return;
+    }
+    if (!g_extrapolating)
+      RingObject::spawnCircle();
+  }
 };
+
 class $modify(MyEnhancedGameObject, EnhancedGameObject) {
-void activatedByPlayer(PlayerObject *player) {
-if (g_softToggle) {
-EnhancedGameObject::activatedByPlayer(player);
-return;
-}
-if (isFakePlayer(player))
-phys::activateForTrajectory(reinterpret_cast<EffectGameObject *>(this),
-player);
-else
-EnhancedGameObject::activatedByPlayer(player);
-}
+  void activatedByPlayer(PlayerObject *player) {
+    if (g_softToggle) {
+      EnhancedGameObject::activatedByPlayer(player);
+      return;
+    }
+    if (isFakePlayer(player))
+      phys::activateForTrajectory(reinterpret_cast<EffectGameObject *>(this),
+                                  player);
+    else
+      EnhancedGameObject::activatedByPlayer(player);
+  }
 };
+
 class $modify(MyGJGroundLayer, GJGroundLayer) {
-void fadeInGround(float duration) {
-if (!g_extrapolating)
-GJGroundLayer::fadeInGround(duration);
-}
-void fadeOutGround(float duration) {
-if (!g_extrapolating)
-GJGroundLayer::fadeOutGround(duration);
-}
+  void fadeInGround(float duration) {
+    if (!g_extrapolating)
+      GJGroundLayer::fadeInGround(duration);
+  }
+  void fadeOutGround(float duration) {
+    if (!g_extrapolating)
+      GJGroundLayer::fadeOutGround(duration);
+  }
 };
