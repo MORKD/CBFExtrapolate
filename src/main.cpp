@@ -531,7 +531,7 @@ class $modify(MyBGL, GJBaseGameLayer) {
     bool isPlatformer = (m_player1 && m_player1->m_isPlatformer) ||
                         (m_player2 && m_player2->m_isPlatformer);
     bool paused = playLayer->getChildByType<PauseLayer>(0) != nullptr ||
-   CCDirector::sharedDirector()
+    CCDirector::sharedDirector()
 ->getRunningScene()
 ->getChildByType(0) != nullptr;
 if (g_softToggle || paused || isPlatformer || playLayer->isFlipping()) {
@@ -905,12 +905,13 @@ g_extrapolating = false;
             if (m_inShaderObjectLayer)
               m_inShaderObjectLayer->setPosition(
                   m_inShaderObjectLayer->getPosition() + camCorrection);
-            if (m_aboveShaderObjectLayer
+            if (m_aboveShaderObjectLayer)
               m_aboveShaderObjectLayer->setPosition(
-m_aboveShaderObjectLayer->getPosition() + camCorrection);
-}
-}
-}
+                  m_aboveShaderObjectLayer->getPosition() + camCorrection);
+          }
+        }
+
+    }
 }
 GJBaseGameLayer::visit();
 if (hasP1 && addedWaveTipP1 && m_player1->m_waveTrail &&
@@ -1252,3 +1253,4 @@ class $modify(MyGJGroundLayer, GJGroundLayer) {
       GJGroundLayer::fadeOutGround(duration);
   }
 };
+
