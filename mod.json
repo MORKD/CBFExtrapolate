@@ -59,6 +59,12 @@
 			"description": "Applies 5th-degree zero-jerk spline smoothing to camera movement for CS2 .dem replay fluidity.",
 			"type": "bool",
 			"default": true
+		},
+		"debug-telemetry": {
+			"name": "Log Smoothing Telemetry (Debug)",
+			"description": "Writes a telemetry.csv to the mod's save folder for offline tuning with tools/tune.py. Off by default; has no effect on gameplay, only adds file I/O overhead while on.",
+			"type": "bool",
+			"default": false
 		}
 	}
 }
