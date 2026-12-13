@@ -477,50 +477,6 @@ class $modify(MyBGL, GJBaseGameLayer) {
       return;
     GJBaseGameLayer::toggleFlipped(flip, noEffects);
   }
-
-  void update(float dt) override {
-    auto playLayer = geode::cast::typeinfo_cast<PlayLayer *>(this);
-    bool isPlatformer = (m_player1 && m_player1->m_isPlatformer) ||
-                        (m_player2 && m_player2->m_isPlatformer);
-    if (g_softToggle || !playLayer || isPlatformer) {
-      GJBaseGameLayer::update(dt);
-      return;
-    }
-
-    m_fields->p1.steps = 0;
-    m_fields->p2.steps = 0;
-    GJBaseGameLayer::update(dt);
-
-    if (m_objectLayer) {
-      m_fields->camTracker.recordBaseTick(m_objectLayer->getPosition(),
-                                          getCurrentTimestamp());
-    }
-    for (int i = 0; i < 2; ++i) {
-      auto &state = (i == 0) ? m_fields->p1 : m_fields->p2;
-      auto player = (i == 0) ? m_player1 : m_player2;
-      if (player) {
-        if (state.steps > 0) {
-          state.tickTime = state.lastDt;
-          state.lastSteps = state.steps;
-        } else {
-          state.lastSteps = 0;
-        }
-      }
-    }
-  }
-
-  PlayerObject *createFakePlayer(bool isPlayer2) {
-    auto player = PlayerObject::create(1, 1, this, this, true);
-    if (player) {
-      player->retain();
-      player->setVisible(false);
-      player->m_isSecondPlayer = isPlayer2;
-      player->m_playEffects = false;
-      this->addChild(player);
-    }
-    return player;
-  }
-
   void update(float dt) override {
     auto playLayer = geode::cast::typeinfo_cast<PlayLayer *>(this);
     bool isPlatformer = (m_player1 && m_player1->m_isPlatformer) ||
