@@ -1,4 +1,5 @@
 #pragma once
+#include "telemetry.hpp"
 #include <Geode/Geode.hpp>
 #include <algorithm>
 #include <cmath>
@@ -59,7 +60,6 @@ inline DisplayTiming getDisplayAlignedTiming(double baseTimestampSec) {
   if (phase < 0.0)
     phase += framePeriod;
   double timeToNextScanout = framePeriod - phase;
-  // Exact 0ms scanout midpoint lock (1:1 hitbox-to-photon ground truth)
   double compensation =
       std::clamp(timeToNextScanout * 0.50, 0.0, framePeriod * 0.50);
   return {baseTimestampSec + compensation, framePeriod};
@@ -80,6 +80,26 @@ inline double shortestAngleDelta(double fromDeg, double toDeg) {
   return diff - 180.0;
 }
 
+inline double unwrapAngleDelta(double fromDeg, double toDeg,
+                               double prevVelDegPerSec, double dtSec) {
+  double wrapped = shortestAngleDelta(fromDeg, toDeg);
+  if (dtSec <= 1e-7 || prevVelDegPerSec == 0.0)
+    return wrapped;
+
+  double expected = prevVelDegPerSec * dtSec;
+  double best = wrapped;
+  double bestErr = std::abs(wrapped - expected);
+  for (double k : {-360.0, 360.0}) {
+    double candidate = wrapped + k;
+    double err = std::abs(candidate - expected);
+    if (err < bestErr) {
+      bestErr = err;
+      best = candidate;
+    }
+  }
+  return best;
+}
+
 inline double evalCubicHermiteAngle(double p0, double p1, double v0DegPerSec,
                                     double v1DegPerSec, double t,
                                     double spanSec) {
@@ -88,7 +108,7 @@ inline double evalCubicHermiteAngle(double p0, double p1, double v0DegPerSec,
   t = std::clamp(t, 0.0, 1.0);
   double t2 = t * t;
   double t3 = t2 * t;
-  double dTheta = shortestAngleDelta(p0, p1);
+  double dTheta = unwrapAngleDelta(p0, p1, v0DegPerSec, spanSec);
   double m0 = v0DegPerSec * spanSec;
   double m1 = v1DegPerSec * spanSec;
 
@@ -171,7 +191,7 @@ struct HybridQuinticSpring2D {
 
   Vec2d filter(Vec2d targetPos, Vec2d targetVel, Vec2d lookaheadVel,
                double nowSec, double framePeriodSec, double userBiasMs,
-               bool nearSolidBoundary) {
+               bool nearSolidBoundary, int telemetryPlayerIndex = -1) {
     if (!initialized) {
       lastRenderedPos = targetPos;
       prevVel = targetVel;
@@ -183,11 +203,25 @@ struct HybridQuinticSpring2D {
     double dt = std::clamp(nowSec - lastRenderTimestamp, 0.0, 0.05);
     lastRenderTimestamp = nowSec;
 
+    if (telemetry::enabled() && telemetryPlayerIndex >= 0) {
+      telemetry::Sink::get().logPositionSample(
+          nowSec, telemetryPlayerIndex, dt, framePeriodSec, targetPos.x,
+          targetPos.y, targetVel.x, targetVel.y, lookaheadVel.x,
+          lookaheadVel.y, nearSolidBoundary, userBiasMs);
+    }
+
     Vec2d predictedPos = lastRenderedPos + prevVel * dt;
     Vec2d predictionError = predictedPos - targetPos;
     double errSq = predictionError.lengthSq();
 
-    if (errSq > 2025.0) {
+    double oneFrameTravelSq =
+        targetVel.lengthSq() * framePeriodSec * framePeriodSec;
+    constexpr double kTeleportMarginSq = 9.0;
+    constexpr double kHardResetFloorSq = 2025.0;
+    double hardResetThresholdSq =
+        std::max(kHardResetFloorSq, oneFrameTravelSq * kTeleportMarginSq);
+
+    if (errSq > hardResetThresholdSq) {
       offset = {};
       velocity = {};
       prevVel = targetVel;
@@ -199,6 +233,13 @@ struct HybridQuinticSpring2D {
     double halfLifeSec = computeOptimalHalfLife(
         std::sqrt(errSq), (targetVel - prevVel).length(), framePeriodSec,
         userBiasMs, nearSolidBoundary);
+
+    double halfLifeX = computeOptimalHalfLife(
+        std::abs(predictionError.x), std::abs(targetVel.x - prevVel.x),
+        framePeriodSec, userBiasMs, nearSolidBoundary);
+    double halfLifeY = computeOptimalHalfLife(
+        std::abs(predictionError.y), std::abs(targetVel.y - prevVel.y),
+        framePeriodSec, userBiasMs, nearSolidBoundary);
 
     if (errSq > 0.0025 && !bridging && dt > 1e-7 && !nearSolidBoundary) {
       bridgeStartTime = nowSec - dt;
@@ -230,13 +271,19 @@ struct HybridQuinticSpring2D {
     }
 
     if (offset.lengthSq() > 1e-12 && dt > 0.0) {
-      double hl = std::max(halfLifeSec, 0.00035);
-      double omega = kLn2 / hl;
-      double expTerm = std::exp(-omega * dt);
+      double hlX = std::max(halfLifeX, 0.00035);
+      double hlY = std::max(halfLifeY, 0.00035);
+      double omegaX = kLn2 / hlX;
+      double omegaY = kLn2 / hlY;
+      double expX = std::exp(-omegaX * dt);
+      double expY = std::exp(-omegaY * dt);
 
-      Vec2d temp = (velocity + offset * omega) * dt;
-      velocity = (velocity - temp * omega) * expTerm;
-      offset = (offset + temp) * expTerm;
+      double tempX = (velocity.x + offset.x * omegaX) * dt;
+      double tempY = (velocity.y + offset.y * omegaY) * dt;
+      velocity.x = (velocity.x - tempX * omegaX) * expX;
+      velocity.y = (velocity.y - tempY * omegaY) * expY;
+      offset.x = (offset.x + tempX) * expX;
+      offset.y = (offset.y + tempY) * expY;
     } else {
       offset = {};
       velocity = {};
@@ -263,33 +310,30 @@ struct CameraQuinticTracker {
     currVel = {};
     currAcc = {};
     lastTickTime = 0.0;
-    hasHistory = false;
-  }
-
-  void recordBaseTick(CCPoint objPosCC, double nowSec) {
-    Vec2d objPos(objPosCC);
-    if (!hasHistory) {
-      prevObjPos = objPos;
-      lastTickTime = nowSec;
-      hasHistory = true;
-      return;
-    }
-
-    double dt = nowSec - lastTickTime;
-    if (dt > 0.0005 && dt < 0.1) {
-      Vec2d newVel = (objPos - prevObjPos) * (1.0 / dt);
-      if ((objPos - prevObjPos).lengthSq() > 14400.0) {
-        currVel = {};
-        currAcc = {};
-      } else {
-        currAcc = (newVel - prevVel) * (1.0 / dt);
-        currVel = newVel;
-      }
-      prevVel = currVel;
-      prevObjPos = objPos;
-      lastTickTime = nowSec;
-    }
-  }
+hasHistory = false;
+}
+void recordBaseTick(CCPoint objPosCC, double nowSec) {
+Vec2d objPos(objPosCC);
+if (!hasHistory) {
+prevObjPos = objPos;
+lastTickTime = nowSec;
+hasHistory = true;
+return;
+}
+double dt = nowSec - lastTickTime;
+if (dt > 0.0005 && dt < 0.1) {
+Vec2d newVel = (objPos - prevObjPos) * (1.0 / dt);
+if ((objPos - prevObjPos).lengthSq() > 14400.0) {
+currVel = {};
+currAcc = {};
+} else {
+currAcc = (newVel - prevVel) * (1.0 / dt);
+currVel = newVel;
+}
+prevVel = currVel;
+prevObjPos = objPos;
+lastTickTime = nowSec;
+}
+}
 };
-
 } // namespace math_ceiling
