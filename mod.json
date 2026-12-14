@@ -8,9 +8,9 @@
 	},
 	"id": "morkd.cbfextrapolate",
 	"name": "CBF Extrapolate",
-	"version": "v2.4.0",
+		"version": "v2.5.0",
 	"developer": "MORKD",
-	"description": "Frame extrapolation with Critically Damped Spring, Cubic Hermite rotation, and Quintic Hermite camera smoothing.",
+	"description": "Frame extrapolation with 2nd-order parabolic observer, Mahalanobis teleport gating, Fritsch-Carlson monotone rotation, and Quintic Hermite camera smoothing.",
 	"dependencies": {
 		"syzzi.click_between_frames": {
 			"version": ">=v1.0.5",
