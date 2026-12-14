@@ -1,45 +1,33 @@
 #!/usr/bin/env python3
 """
-Offline tuner for the CBFExtrapolate position-spring constants
+Offline Pareto & CMA-ES tuner for CBFExtrapolate
 (HybridQuinticSpring2D in src/smoothing.hpp).
+
+Matches the exact C++ runtime observer math:
+- Parabolic acceleration feedforward (240 Hz lookahead)
+- 2D Mahalanobis innovation gating (evaluated before EWMA variance updates)
+- GD nearSolidBoundary vertical velocity projection
+- Critically-damped (zeta=1) ZOH state-space observer (wn = 1.67834699 / halfLifeSec)
 """
 import argparse
 import csv
 import math
-import random
 import sys
 from dataclasses import dataclass
 
-LN2 = 0.69314718055994530941723212145818
+CHI2_2_99 = 9.21034
+KD_CONST = 1.67834699
+GATE_DECAY = 0.95
+MIN_VAR = 0.25
 
 
-def clamp(v, lo, hi):
+def clamp(v: float, lo: float, hi: float) -> float:
     return max(lo, min(hi, v))
-
-
-def compute_optimal_half_life(error_len, vel_delta_len, frame_period_sec,
-                              user_bias_ms, near_solid_boundary,
-                              min_hl=0.00035, max_hl_frac=0.22,
-                              max_hl_lo=0.0012, max_hl_hi=0.0045,
-                              pos_shock_div=6.0, vel_shock_div=900.0,
-                              bias_div=1.2, bias_lo=0.35, bias_hi=2.5,
-                              clamp_hi=0.0080):
-    if near_solid_boundary:
-        return 0.00035
-
-    pos_shock = clamp(error_len / pos_shock_div, 0.0, 1.0)
-    vel_shock = clamp(vel_delta_len / vel_shock_div, 0.0, 1.0)
-    shock = max(pos_shock, vel_shock)
-    smooth_shock = shock * shock * (3.0 - 2.0 * shock)
-
-    max_hl = clamp(frame_period_sec * max_hl_frac, max_hl_lo, max_hl_hi)
-    bias_scale = clamp(user_bias_ms / bias_div, bias_lo, bias_hi)
-    auto_hl = (min_hl + (max_hl - min_hl) * smooth_shock) * bias_scale
-    return clamp(auto_hl, min_hl, clamp_hi)
 
 
 @dataclass
 class Params:
+    mahal_thresh: float = 9.21034
     teleport_margin_sq: float = 9.0
     hard_reset_floor_sq: float = 2025.0
     min_hl: float = 0.00035
@@ -49,21 +37,91 @@ class Params:
     bias_hi: float = 2.5
 
 
+PARAM_FIELDS = [
+    "mahal_thresh",
+    "teleport_margin_sq",
+    "hard_reset_floor_sq",
+    "min_hl",
+    "max_hl_frac",
+    "bias_div",
+    "bias_lo",
+    "bias_hi",
+]
+
+PARAM_BOUNDS = {
+    "mahal_thresh": (5.991, 15.0),
+    "teleport_margin_sq": (4.0, 25.0),
+    "hard_reset_floor_sq": (900.0, 4000.0),
+    "min_hl": (0.00015, 0.0008),
+    "max_hl_frac": (0.10, 0.38),
+    "bias_div": (0.7, 2.2),
+    "bias_lo": (0.20, 0.50),
+    "bias_hi": (1.5, 3.5),
+}
+
+
+def compute_optimal_half_life(
+    error_len: float,
+    vel_delta_len: float,
+    frame_period_sec: float,
+    user_bias_ms: float,
+    near_solid_boundary: bool,
+    p: Params,
+) -> float:
+    if near_solid_boundary:
+        return p.min_hl
+
+    pos_shock = clamp(error_len / 6.0, 0.0, 1.0)
+    vel_shock = clamp(vel_delta_len / 900.0, 0.0, 1.0)
+    shock = max(pos_shock, vel_shock)
+    smooth_shock = shock * shock * (3.0 - 2.0 * shock)
+
+    max_hl = clamp(frame_period_sec * p.max_hl_frac, 0.0012, 0.0045)
+    bias_scale = clamp(user_bias_ms / p.bias_div, p.bias_lo, p.bias_hi)
+    auto_hl = (p.min_hl + (max_hl - p.min_hl) * smooth_shock) * bias_scale
+    return clamp(auto_hl, p.min_hl, 0.0080)
+
+
+def _quintic_hermite(p0, v0, a0, p1, v1, a1, t: float, T: float):
+    if T <= 1e-9:
+        return p1
+    t = clamp(t, 0.0, 1.0)
+    t2 = t * t
+    t3 = t2 * t
+    t4 = t3 * t
+    t5 = t4 * t
+    T2 = T * T
+
+    H0 = 1.0 - 10.0 * t3 + 15.0 * t4 - 6.0 * t5
+    H1 = T * (t - 6.0 * t3 + 8.0 * t4 - 3.0 * t5)
+    H2 = 0.5 * T2 * (t2 - 3.0 * t3 + 3.0 * t4 - t5)
+    H3 = 10.0 * t3 - 15.0 * t4 + 6.0 * t5
+    H4 = T * (-4.0 * t3 + 7.0 * t4 - 3.0 * t5)
+    H5 = 0.5 * T2 * (t3 - 2.0 * t4 + t5)
+
+    x = H0 * p0[0] + H1 * v0[0] + H2 * a0[0] + H3 * p1[0] + H4 * v1[0] + H5 * a1[0]
+    y = H0 * p0[1] + H1 * v0[1] + H2 * a0[1] + H3 * p1[1] + H4 * v1[1] + H5 * a1[1]
+    return (x, y)
+
+
 @dataclass
 class Spring:
     offset: tuple = (0.0, 0.0)
     velocity: tuple = (0.0, 0.0)
-    prev_vel: tuple = (0.0, 0.0)
-    last_rendered_pos: tuple = (0.0, 0.0)
-    last_t: float = None
+    prevVel: tuple = (0.0, 0.0)
+    lastRenderedPos: tuple = (0.0, 0.0)
+    lastRenderTimestamp: float = 0.0
+    bridgeStartTime: float = 0.0
+    bridgeP0: tuple = (0.0, 0.0)
+    bridgeV0: tuple = (0.0, 0.0)
+    bridgeA0: tuple = (0.0, 0.0)
     bridging: bool = False
-    bridge_start_t: float = 0.0
-    bridge_p0: tuple = (0.0, 0.0)
-    bridge_v0: tuple = (0.0, 0.0)
-    bridge_a0: tuple = (0.0, 0.0)
     initialized: bool = False
+    ewmaVarX: float = 4.0
+    ewmaVarY: float = 4.0
+    lastNearSolidBoundary: bool = False
 
-    def step(self, row, p: Params):
+    def step(self, row: dict, p: Params):
         tx, ty = row["targetX"], row["targetY"]
         tvx, tvy = row["targetVelX"], row["targetVelY"]
         lvx, lvy = row["lookVelX"], row["lookVelY"]
@@ -73,122 +131,126 @@ class Spring:
         now = row["tSec"]
 
         if not self.initialized:
-            self.last_rendered_pos = (tx, ty)
-            self.prev_vel = (tvx, tvy)
-            self.last_t = now
+            self.lastRenderedPos = (tx, ty)
+            self.prevVel = (tvx, tvy)
+            self.lastRenderTimestamp = now
+            base_var = max(
+                4.0, (tvx * tvx + tvy * tvy) * frame_period * frame_period * 0.25
+            )
+            self.ewmaVarX = base_var
+            self.ewmaVarY = base_var
             self.initialized = True
             return (tx, ty)
 
-        dt = clamp(now - self.last_t, 0.0, 0.05)
-        self.last_t = now
+        dt = clamp(now - self.lastRenderTimestamp, 0.0, 0.05)
+        self.lastRenderTimestamp = now
 
-        pred_x = self.last_rendered_pos[0] + self.prev_vel[0] * dt
-        pred_y = self.last_rendered_pos[1] + self.prev_vel[1] * dt
-        err_x, err_y = pred_x - tx, pred_y - ty
-        err_sq = err_x * err_x + err_y * err_y
+        target_acc = ((lvx - tvx) * 240.0, (lvy - tvy) * 240.0)
+        predicted_pos = (
+            self.lastRenderedPos[0] + self.prevVel[0] * dt + target_acc[0] * (0.5 * dt * dt),
+            self.lastRenderedPos[1] + self.prevVel[1] * dt + target_acc[1] * (0.5 * dt * dt),
+        )
 
-        one_frame_travel_sq = (tvx * tvx + tvy * tvy) * frame_period * frame_period
-        hard_reset_threshold_sq = max(p.hard_reset_floor_sq,
-                                      one_frame_travel_sq * p.teleport_margin_sq)
-
-        if err_sq > hard_reset_threshold_sq:
+        ex = predicted_pos[0] - tx
+        ey = predicted_pos[1] - ty
+        err_sq = ex * ex + ey * ey
+        mahal_sq = (ex * ex) / self.ewmaVarX + (ey * ey) / self.ewmaVarY
+        max_phys_step_sq = max(
+            p.hard_reset_floor_sq,
+            (tvx * tvx + tvy * tvy) * frame_period * frame_period * p.teleport_margin_sq,
+        )
+             if (mahal_sq > p.mahal_thresh and err_sq > 16.0) or err_sq > max_phys_step_sq:
             self.offset = (0.0, 0.0)
             self.velocity = (0.0, 0.0)
-            self.prev_vel = (tvx, tvy)
-            self.last_rendered_pos = (tx, ty)
+            self.prevVel = (tvx, tvy)
+            self.lastRenderedPos = (tx, ty)
             self.bridging = False
+            reset_var = max(
+                4.0, (tvx * tvx + tvy * tvy) * frame_period * frame_period * 0.25
+            )
+            self.ewmaVarX = reset_var
+            self.ewmaVarY = reset_var
             return (tx, ty)
 
-        hl_x = compute_optimal_half_life(
-            abs(err_x), abs(tvx - self.prev_vel[0]), frame_period, bias_ms,
-            near_boundary, min_hl=p.min_hl, max_hl_frac=p.max_hl_frac,
-            bias_div=p.bias_div, bias_lo=p.bias_lo, bias_hi=p.bias_hi)
-        hl_y = compute_optimal_half_life(
-            abs(err_y), abs(tvy - self.prev_vel[1]), frame_period, bias_ms,
-            near_boundary, min_hl=p.min_hl, max_hl_frac=p.max_hl_frac,
-            bias_div=p.bias_div, bias_lo=p.bias_lo, bias_hi=p.bias_hi)
-        hl_combined = compute_optimal_half_life(
-            math.sqrt(err_sq), math.hypot(tvx - self.prev_vel[0], tvy - self.prev_vel[1]),
-            frame_period, bias_ms, near_boundary, min_hl=p.min_hl,
-            max_hl_frac=p.max_hl_frac, bias_div=p.bias_div, bias_lo=p.bias_lo,
-            bias_hi=p.bias_hi)
+        self.ewmaVarX = max(
+            MIN_VAR, self.ewmaVarX * GATE_DECAY + ex * ex * (1.0 - GATE_DECAY)
+        )
+        self.ewmaVarY = max(
+            MIN_VAR, self.ewmaVarY * GATE_DECAY + ey * ey * (1.0 - GATE_DECAY)
+        )
+
+        if near_boundary and not self.lastNearSolidBoundary:
+            self.velocity = (self.velocity[0], 0.0)
+        self.lastNearSolidBoundary = near_boundary
+
+        half_life_sec = compute_optimal_half_life(
+            math.sqrt(err_sq),
+            math.hypot(tvx - self.prevVel[0], tvy - self.prevVel[1]),
+            frame_period,
+            bias_ms,
+            near_boundary,
+            p,
+        )
 
         if err_sq > 0.0025 and not self.bridging and dt > 1e-7 and not near_boundary:
-            self.bridge_start_t = now - dt
-            self.bridge_p0 = self.last_rendered_pos
-            self.bridge_v0 = self.prev_vel
+            self.bridgeStartTime = now - dt
+            self.bridgeP0 = self.lastRenderedPos
+            self.bridgeV0 = self.prevVel
             inv_dt = 1.0 / dt
-            self.bridge_a0 = ((tvx - self.prev_vel[0]) * inv_dt,
-                              (tvy - self.prev_vel[1]) * inv_dt)
+            self.bridgeA0 = (
+                (tvx - self.prevVel[0]) * inv_dt,
+                (tvy - self.prevVel[1]) * inv_dt,
+            )
             self.bridging = True
 
-        bridge_span = max(hl_combined * 1.35, 0.0005)
-        used_bridge = False
+        bridge_span = max(half_life_sec * 1.35, 0.0005)
         if self.bridging and not near_boundary:
-            elapsed = now - self.bridge_start_t
+            elapsed = now - self.bridgeStartTime
             if elapsed < bridge_span and dt > 1e-7:
                 u = elapsed / bridge_span
-                acc_x = (lvx - tvx) * 240.0
-                acc_y = (lvy - tvy) * 240.0
-                bx, by = _quintic_hermite(self.bridge_p0, self.bridge_v0,
-                                          self.bridge_a0, (tx, ty), (tvx, tvy),
-                                          (acc_x, acc_y), u, bridge_span)
-                self.offset = (bx - tx, by - ty)
-                self.last_rendered_pos = (bx, by)
-                self.prev_vel = (tvx, tvy)
-                used_bridge = True
+                bridged = _quintic_hermite(
+                    self.bridgeP0,
+                    self.bridgeV0,
+                    self.bridgeA0,
+                    (tx, ty),
+                    (tvx, tvy),
+                    target_acc,
+                    u,
+                    bridge_span,
+                )
+                self.offset = (bridged[0] - tx, bridged[1] - ty)
+                self.lastRenderedPos = bridged
+                self.prevVel = (tvx, tvy)
+                return bridged
             else:
                 self.bridging = False
-                self.offset = (self.last_rendered_pos[0] - tx,
-                               self.last_rendered_pos[1] - ty)
+                self.offset = (self.lastRenderedPos[0] - tx, self.lastRenderedPos[1] - ty)
         elif near_boundary:
             self.bridging = False
 
-        if used_bridge:
-            return self.last_rendered_pos
+        if dt > 1e-7:
+            wn = KD_CONST / half_life_sec
+            r = math.exp(-wn * dt)
+            a11 = r * (1.0 + wn * dt)
+            a12 = r * dt
+            a21 = -r * wn * wn * dt
+            a22 = r * (1.0 - wn * dt)
 
-        off_sq = self.offset[0] ** 2 + self.offset[1] ** 2
-        if off_sq > 1e-12 and dt > 0.0:
-            hl_x = max(hl_x, 0.00035)
-            hl_y = max(hl_y, 0.00035)
-            om_x, om_y = LN2 / hl_x, LN2 / hl_y
-            exp_x, exp_y = math.exp(-om_x * dt), math.exp(-om_y * dt)
-            temp_x = (self.velocity[0] + self.offset[0] * om_x) * dt
-            temp_y = (self.velocity[1] + self.offset[1] * om_y) * dt
-            vel_x = (self.velocity[0] - temp_x * om_x) * exp_x
-            vel_y = (self.velocity[1] - temp_y * om_y) * exp_y
-            off_x = (self.offset[0] + temp_x) * exp_x
-            off_y = (self.offset[1] + temp_y) * exp_y
-            self.velocity = (vel_x, vel_y)
-            self.offset = (off_x, off_y)
+            o0x, ov0x = self.offset[0], self.velocity[0]
+            o0y, ov0y = self.offset[1], self.velocity[1]
+            self.offset = (a11 * o0x + a12 * ov0x, a11 * o0y + a12 * ov0y)
+            self.velocity = (a21 * o0x + a22 * ov0x, a21 * o0y + a22 * ov0y)
         else:
             self.offset = (0.0, 0.0)
             self.velocity = (0.0, 0.0)
 
         smoothed = (tx + self.offset[0], ty + self.offset[1])
-        self.last_rendered_pos = smoothed
-        self.prev_vel = (tvx, tvy)
+        self.lastRenderedPos = smoothed
+        self.prevVel = (tvx, tvy)
         return smoothed
 
 
-def _quintic_hermite(p0, v0, a0, p1, v1, a1, t, T):
-    if T <= 1e-9:
-        return p1
-    t = clamp(t, 0.0, 1.0)
-    t2, t3, t4, t5 = t * t, t ** 3, t ** 4, t ** 5
-    T2 = T * T
-    H0 = 1.0 - 10.0 * t3 + 15.0 * t4 - 6.0 * t5
-    H1 = T * (t - 6.0 * t3 + 8.0 * t4 - 3.0 * t5)
-    H2 = 0.5 * T2 * (t2 - 3.0 * t3 + 3.0 * t4 - t5)
-    H3 = 10.0 * t3 - 15.0 * t4 + 6.0 * t5
-    H4 = T * (-4.0 * t3 + 7.0 * t4 - 3.0 * t5)
-    H5 = 0.5 * T2 * (t3 - 2.0 * t4 + t5)
-    x = H0 * p0[0] + H1 * v0[0] + H2 * a0[0] + H3 * p1[0] + H4 * v1[0] + H5 * a1[0]
-    y = H0 * p0[1] + H1 * v0[1] + H2 * a0[1] + H3 * p1[1] + H4 * v1[1] + H5 * a1[1]
-    return (x, y)
-
-
-def load_rows(path, player):
+def load_rows(path: str, player: int):
     rows = []
     with open(path, newline="") as f:
         for r in csv.DictReader(f):
@@ -211,7 +273,7 @@ def load_rows(path, player):
     return rows
 
 
-def score(rows, params: Params, jerk_weight=1.0, lag_weight=1.0):
+def score(rows, params: Params, jerk_weight: float = 1.0, lag_weight: float = 1.0):
     spring = Spring()
     smoothed_xs, smoothed_ys, target_xs, target_ys = [], [], [], []
     for row in rows:
@@ -225,14 +287,16 @@ def score(rows, params: Params, jerk_weight=1.0, lag_weight=1.0):
     if n < 3:
         return float("inf"), float("inf"), float("inf")
 
-    lag_sq_sum = sum((smoothed_xs[i] - target_xs[i]) ** 2 +
-                     (smoothed_ys[i] - target_ys[i]) ** 2 for i in range(n))
+    lag_sq_sum = sum(
+        (smoothed_xs[i] - target_xs[i]) ** 2 + (smoothed_ys[i] - target_ys[i]) ** 2
+        for i in range(n)
+    )
     lag = lag_sq_sum / n
 
     jerk_sum = 0.0
     for i in range(2, n):
-        jx = smoothed_xs[i] - 2 * smoothed_xs[i - 1] + smoothed_xs[i - 2]
-        jy = smoothed_ys[i] - 2 * smoothed_ys[i - 1] + smoothed_ys[i - 2]
+        jx = smoothed_xs[i] - 2.0 * smoothed_xs[i - 1] + smoothed_xs[i - 2]
+        jy = smoothed_ys[i] - 2.0 * smoothed_ys[i - 1] + smoothed_ys[i - 2]
         jerk_sum += jx * jx + jy * jy
     jerk = jerk_sum / (n - 2)
 
@@ -240,104 +304,129 @@ def score(rows, params: Params, jerk_weight=1.0, lag_weight=1.0):
     return combined, jerk, lag
 
 
-PARAM_FIELDS = ["teleport_margin_sq", "hard_reset_floor_sq", "min_hl",
-                "max_hl_frac", "bias_div", "bias_lo", "bias_hi"]
-PARAM_BOUNDS = {
-    "teleport_margin_sq": (2.0, 36.0),
-    "hard_reset_floor_sq": (400.0, 4000.0),
-    "min_hl": (0.0001, 0.001),
-    "max_hl_frac": (0.08, 0.40),
-    "bias_div": (0.6, 2.4),
-    "bias_lo": (0.15, 0.5),
-    "bias_hi": (1.5, 4.0),
-}
+def split_train_val(rows, val_frac: float = 0.3):
+    n = len(rows)
+    if n < 10:
+        return rows, []
+    val_n = max(1, int(n * val_frac))
+    return rows[: n - val_n], rows[n - val_n :]
 
 
-def random_params(rng):
-    return Params(**{f: rng.uniform(*PARAM_BOUNDS[f]) for f in PARAM_FIELDS})
+def sample_params(trial) -> Params:
+    kwargs = {}
+    for field in PARAM_FIELDS:
+        lo, hi = PARAM_BOUNDS[field]
+        kwargs[field] = trial.suggest_float(field, lo, hi)
+    return Params(**kwargs)
 
 
-def evolve_search(rows, rng, iterations, jerk_weight, lag_weight, seed_params=None):
-    if seed_params is None:
-        seed_params = random_params(rng)
-    best = seed_params
-    best_score, best_jerk, best_lag = score(rows, best, jerk_weight, lag_weight)
-
-    sigmas = {f: 0.15 * (PARAM_BOUNDS[f][1] - PARAM_BOUNDS[f][0]) for f in PARAM_FIELDS}
-    window = 10
-    successes_in_window = 0
-for i in range(1, iterations + 1):
-candidate_kwargs = {}
-for f in PARAM_FIELDS:
-lo, hi = PARAM_BOUNDS[f]
-val = getattr(best, f) + rng.gauss(0.0, sigmas[f])
-candidate_kwargs[f] = clamp(val, lo, hi)
-candidate = Params(**candidate_kwargs)
-s, j, l = score(rows, candidate, jerk_weight, lag_weight)
-if s < best_score:
-best, best_score, best_jerk, best_lag = candidate, s, j, l
-successes_in_window += 1
-if i % window == 0:
-success_rate = successes_in_window / window
-factor = 1.22 if success_rate > 0.2 else (1.0 / 1.22)
-for f in PARAM_FIELDS:
-sigmas[f] *= factor
-successes_in_window = 0
-return best, best_score, best_jerk, best_lag
 def main():
-ap = argparse.ArgumentParser(description=doc,
-formatter_class=argparse.RawDescriptionHelpFormatter)
-ap.add_argument("csv_path")
-ap.add_argument("--player", type=int, default=0, help="0 = player 1, 1 = player 2")
-ap.add_argument("--method", choices=["random", "evolve"], default="evolve")
-ap.add_argument("--trials", type=int, default=2000)
-ap.add_argument("--restarts", type=int, default=8)
-ap.add_argument("--jerk-weight", type=float, default=1.0)
-ap.add_argument("--lag-weight", type=float, default=1.0)
-ap.add_argument("--seed", type=int, default=None)
-args = ap.parse_args()
-rows = load_rows(args.csv_path, args.player)
-if len(rows) < 30:
-print(f"Only {len(rows)} rows for player {args.player} -- log a longer "
-f"session before tuning.", file=sys.stderr)
-if len(rows) < 3:
-sys.exit(1)
-defaults = Params()
-default_score, default_jerk, default_lag = score(
-rows, defaults, args.jerk_weight, args.lag_weight)
-print(f"Loaded {len(rows)} rows for player {args.player}.")
-print(f"Current smoothing.hpp defaults -> combined={default_score:.6f} "
-f"(jerk={default_jerk:.6f}, lag={default_lag:.6f})")
-rng = random.Random(args.seed)
-best_params, best_score = defaults, default_score
-best_jerk, best_lag = default_jerk, default_lag
-if args.method == "random":
-for _ in range(args.trials):
-candidate = random_params(rng)
-s, j, l = score(rows, candidate, args.jerk_weight, args.lag_weight)
-if s < best_score:
-best_score, best_jerk, best_lag = s, j, l
-best_params = candidate
-else:
-iters_per_restart = max(1, args.trials // args.restarts)
-for _ in range(args.restarts):
-seed_params = random_params(rng)
-p, s, j, l = evolve_search(rows, rng, iters_per_restart,
-args.jerk_weight, args.lag_weight,
-seed_params=seed_params)
-if s < best_score:
-best_score, best_jerk, best_lag = s, j, l
-best_params = p
-if best_score < default_score:
-improvement = 100.0 * (1.0 - best_score / default_score)
-print(f"Found {improvement:.1f}% better constants on this session:")
-print(f"  kTeleportMarginSq = {best_params.teleport_margin_sq:.3f}")
-print(f"  kHardResetFloorSq = {best_params.hard_reset_floor_sq:.1f}")
-print(f"  minHl             = {best_params.min_hl:.6f}")
-print(f"  max_hl_frac       = {best_params.max_hl_frac:.4f}")
-print(f"  bias_div          = {best_params.bias_div:.4f}")
-print(f"  bias_lo / bias_hi = {best_params.bias_lo:.4f} / {best_params.bias_hi:.4f}")
-else:
-print("No candidate beat the current defaults on this session.")
-if name == "main":
-main()
+    ap = argparse.ArgumentParser(
+        description="Offline CMA-ES & NSGA-II tuner for CBFExtrapolate"
+    )
+    ap.add_argument("csv_path", help="Path to telemetry CSV")
+    ap.add_argument("--player", type=int, default=0, help="0 = player 1, 1 = player 2")
+    ap.add_argument("--trials", type=int, default=400, help="Number of Optuna trials")
+    ap.add_argument("--jerk-weight", type=float, default=1.0)
+    ap.add_argument("--lag-weight", type=float, default=1.0)
+    ap.add_argument("--seed", type=int, default=42)
+    ap.add_argument(
+        "--pareto",
+        action="store_true",
+        help="Run multi-objective NSGA-II (jerk vs lag)",
+    )
+    args = ap.parse_args()
+
+    try:
+        import optuna
+        optuna.logging.set_verbosity(optuna.logging.WARNING)
+    except ImportError:
+        print(
+            "Error: optuna is required. Install with: pip install optuna cmaes",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+
+    rows = load_rows(args.csv_path, args.player)
+    if len(rows) < 30:
+        print(
+            f"Only {len(rows)} rows for player {args.player} -- log a longer session first.",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+
+    train_rows, val_rows = split_train_val(rows, val_frac=0.3)
+    defaults = Params()
+    def_train_s, def_train_j, def_train_l = score(
+        train_rows, defaults, args.jerk_weight, args.lag_weight
+    )
+    def_val_s, def_val_j, def_val_l = score(
+        val_rows, defaults, args.jerk_weight, args.lag_weight
+    )
+
+    print(
+        f"Loaded {len(rows)} rows (train={len(train_rows)}, val={len(val_rows)}) for player {args.player}."
+    )
+    print(
+        f"Defaults [train] -> combined={def_train_s:.6f} (jerk={def_train_j:.6f}, lag={def_train_l:.6f})"
+    )
+    print(
+        f"Defaults [val]   -> combined={def_val_s:.6f} (jerk={def_val_j:.6f}, lag={def_val_l:.6f})\n"
+    )
+
+    if args.pareto:
+        print(f"Running NSGA-II Pareto optimization ({args.trials} trials)...")
+        sampler = optuna.samplers.NSGA2Sampler(seed=args.seed)
+        study = optuna.create_study(
+            directions=["minimize", "minimize"], sampler=sampler
+        )
+
+        def pareto_obj(trial):
+            p = sample_params(trial)
+            _, j, l = score(train_rows, p, args.jerk_weight, args.lag_weight)
+            return j, l
+
+        study.optimize(pareto_obj, n_trials=args.trials)
+
+        pareto_trials = sorted(study.best_trials, key=lambda t: t.values[1])
+        print(
+            f"\nFound {len(pareto_trials)} Pareto-optimal trade-off solutions (sorted low-lag -> low-jerk):"
+        )
+        for idx, t in enumerate(pareto_trials[:10]):
+            p = Params(**t.params)
+            _, vj, vl = score(val_rows, p, args.jerk_weight, args.lag_weight)
+            print(
+                f"  [{idx+1}] train(jerk={t.values[0]:.6f}, lag={t.values[1]:.6f}) | "
+                f"val(jerk={vj:.6f}, lag={vl:.6f}) | "
+                f"min_hl={p.min_hl:.6f}, max_hl_frac={p.max_hl_frac:.4f}, mahal={p.mahal_thresh:.2f}"
+            )
+    else:
+        print(f"Running CMA-ES single-objective optimization ({args.trials} trials)...")
+        sampler = optuna.samplers.CmaEsSampler(
+            seed=args.seed, warn_independent_sampling=False
+        )
+        study = optuna.create_study(direction="minimize", sampler=sampler)
+
+        def cma_obj(trial):
+            p = sample_params(trial)
+            s, _, _ = score(train_rows, p, args.jerk_weight, args.lag_weight)
+            return s
+
+        study.optimize(cma_obj, n_trials=args.trials)
+        best_p = Params(**study.best_params)
+        val_s, val_j, val_l = score(
+            val_rows, best_p, args.jerk_weight, args.lag_weight
+        )
+        imp = 100.0 * (1.0 - val_s / def_val_s) if def_val_s > 0 else 0.0
+
+        print(f"\nValidation improvement over defaults: {imp:.2f}%")
+        print(
+            f"Optimized [val] -> combined={val_s:.6f} (jerk={val_j:.6f}, lag={val_l:.6f})"
+        )
+        print("\nBest constants:")
+        for field in PARAM_FIELDS:
+            print(f"  {field:22s} = {getattr(best_p, field):.6f}")
+
+
+if __name__ == "__main__":
+    main()
