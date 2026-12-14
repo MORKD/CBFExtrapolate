@@ -100,23 +100,31 @@ inline double unwrapAngleDelta(double fromDeg, double toDeg,
   return best;
 }
 
-inline double evalCubicHermiteAngle(double p0, double p1, double v0DegPerSec,
-                                    double v1DegPerSec, double t,
-                                    double spanSec) {
+inline double fritschCarlsonClamp(double m, double delta) {
+  if (delta == 0.0)
+    return 0.0;
+  if ((m > 0.0 && delta < 0.0) || (m < 0.0 && delta > 0.0))
+    return 0.0;
+  double bound = 3.0 * std::abs(delta);
+  return std::clamp(m, -bound, bound);
+}
+
+inline double evalCubicHermiteAngle(double p0, double p1, double m0, double m1,
+                                    double t, double spanSec) {
   if (spanSec <= 1e-7)
     return p1;
   t = std::clamp(t, 0.0, 1.0);
+  double delta = p1 - p0;
+  m0 = fritschCarlsonClamp(m0, delta);
+  m1 = fritschCarlsonClamp(m1, delta);
+
   double t2 = t * t;
   double t3 = t2 * t;
-  double dTheta = unwrapAngleDelta(p0, p1, v0DegPerSec, spanSec);
-  double m0 = v0DegPerSec * spanSec;
-  double m1 = v1DegPerSec * spanSec;
-
   double h10 = t3 - 2.0 * t2 + t;
   double h01 = -2.0 * t3 + 3.0 * t2;
   double h11 = t3 - t2;
 
-  return p0 + (h01 * dTheta) + (h10 * m0) + (h11 * m1);
+  return p0 + (h01 * delta) + (h10 * m0) + (h11 * m1);
 }
 
 inline Vec2d evalQuinticHermite2D(Vec2d p0, Vec2d v0, Vec2d a0, Vec2d p1,
@@ -176,7 +184,14 @@ struct HybridQuinticSpring2D {
   bool bridging = false;
   bool initialized = false;
 
-  static constexpr double kLn2 = 0.69314718055994530941723212145818;
+  double ewmaVarX = 4.0;
+  double ewmaVarY = 4.0;
+  bool lastNearSolidBoundary = false;
+
+  static constexpr double kCritDampedK = 1.67834699;
+  static constexpr double kGateDecay = 0.95;
+  static constexpr double kMahalanobisThreshold = 9.21034;
+  static constexpr double kMinVar = 0.25;
 
   void reset() {
     offset = {};
@@ -187,15 +202,23 @@ struct HybridQuinticSpring2D {
     bridgeStartTime = 0.0;
     bridging = false;
     initialized = false;
+    ewmaVarX = 4.0;
+    ewmaVarY = 4.0;
+    lastNearSolidBoundary = false;
   }
 
   Vec2d filter(Vec2d targetPos, Vec2d targetVel, Vec2d lookaheadVel,
                double nowSec, double framePeriodSec, double userBiasMs,
-               bool nearSolidBoundary, int telemetryPlayerIndex = -1) {
+               bool nearSolidBoundary, int telemetryPlayerIndex = -1,
+               double timeScale = 1.0) {
     if (!initialized) {
       lastRenderedPos = targetPos;
       prevVel = targetVel;
       lastRenderTimestamp = nowSec;
+      double baseVar = std::max(
+          4.0, targetVel.lengthSq() * framePeriodSec * framePeriodSec * 0.25);
+      ewmaVarX = baseVar;
+      ewmaVarY = baseVar;
       initialized = true;
       return targetPos;
     }
@@ -210,9 +233,15 @@ struct HybridQuinticSpring2D {
           lookaheadVel.y, nearSolidBoundary, userBiasMs);
     }
 
-    Vec2d predictedPos = lastRenderedPos + prevVel * dt;
+    double effectiveRate = 240.0 * std::max(timeScale, 0.05);
+    Vec2d targetAcc = (lookaheadVel - targetVel) * effectiveRate;
+    Vec2d predictedPos =
+        lastRenderedPos + prevVel * dt + targetAcc * (0.5 * dt * dt);
+
     Vec2d predictionError = predictedPos - targetPos;
     double errSq = predictionError.lengthSq();
+    double mahalSq = (predictionError.x * predictionError.x) / ewmaVarX +
+                     (predictionError.y * predictionError.y) / ewmaVarY;
 
     double oneFrameTravelSq =
         targetVel.lengthSq() * framePeriodSec * framePeriodSec;
@@ -221,14 +250,31 @@ struct HybridQuinticSpring2D {
     double hardResetThresholdSq =
         std::max(kHardResetFloorSq, oneFrameTravelSq * kTeleportMarginSq);
 
-    if (errSq > hardResetThresholdSq) {
+    if ((mahalSq > kMahalanobisThreshold && errSq > 16.0) ||
+        errSq > hardResetThresholdSq) {
       offset = {};
       velocity = {};
       prevVel = targetVel;
       lastRenderedPos = targetPos;
       bridging = false;
+      double resetVar = std::max(
+          4.0, targetVel.lengthSq() * framePeriodSec * framePeriodSec * 0.25);
+      ewmaVarX = resetVar;
+      ewmaVarY = resetVar;
       return targetPos;
     }
+
+    ewmaVarX = std::max(kMinVar, ewmaVarX * kGateDecay +
+                                     predictionError.x * predictionError.x *
+                                         (1.0 - kGateDecay));
+    ewmaVarY = std::max(kMinVar, ewmaVarY * kGateDecay +
+                                     predictionError.y * predictionError.y *
+                                         (1.0 - kGateDecay));
+
+    if (nearSolidBoundary && !lastNearSolidBoundary) {
+      velocity.y = 0.0;
+    }
+    lastNearSolidBoundary = nearSolidBoundary;
 
     double halfLifeSec = computeOptimalHalfLife(
         std::sqrt(errSq), (targetVel - prevVel).length(), framePeriodSec,
@@ -254,7 +300,6 @@ struct HybridQuinticSpring2D {
       double elapsed = nowSec - bridgeStartTime;
       if (elapsed < bridgeSpan && dt > 1e-7) {
         double u = elapsed / bridgeSpan;
-        Vec2d targetAcc = (lookaheadVel - targetVel) * 240.0;
         Vec2d bridged =
             evalQuinticHermite2D(bridgeP0, bridgeV0, bridgeA0, targetPos,
                                  targetVel, targetAcc, u, bridgeSpan);
@@ -273,8 +318,8 @@ struct HybridQuinticSpring2D {
     if (offset.lengthSq() > 1e-12 && dt > 0.0) {
       double hlX = std::max(halfLifeX, 0.00035);
       double hlY = std::max(halfLifeY, 0.00035);
-      double omegaX = kLn2 / hlX;
-      double omegaY = kLn2 / hlY;
+      double omegaX = kCritDampedK / hlX;
+      double omegaY = kCritDampedK / hlY;
       double expX = std::exp(-omegaX * dt);
       double expY = std::exp(-omegaY * dt);
 
@@ -310,30 +355,32 @@ struct CameraQuinticTracker {
     currVel = {};
     currAcc = {};
     lastTickTime = 0.0;
-hasHistory = false;
-}
-void recordBaseTick(CCPoint objPosCC, double nowSec) {
-Vec2d objPos(objPosCC);
-if (!hasHistory) {
-prevObjPos = objPos;
-lastTickTime = nowSec;
-hasHistory = true;
-return;
-}
-double dt = nowSec - lastTickTime;
-if (dt > 0.0005 && dt < 0.1) {
-Vec2d newVel = (objPos - prevObjPos) * (1.0 / dt);
-if ((objPos - prevObjPos).lengthSq() > 14400.0) {
-currVel = {};
-currAcc = {};
-} else {
-currAcc = (newVel - prevVel) * (1.0 / dt);
-currVel = newVel;
-}
-prevVel = currVel;
-prevObjPos = objPos;
-lastTickTime = nowSec;
-}
-}
+    hasHistory = false;
+  }
+
+  void recordBaseTick(CCPoint objPosCC, double nowSec) {
+    Vec2d objPos(objPosCC);
+    if (!hasHistory) {
+      prevObjPos = objPos;
+      lastTickTime = nowSec;
+      hasHistory = true;
+      return;
+    }
+    double dt = nowSec - lastTickTime;
+    if (dt > 0.0005 && dt < 0.1) {
+      Vec2d newVel = (objPos - prevObjPos) * (1.0 / dt);
+      if ((objPos - prevObjPos).lengthSq() > 14400.0) {
+        currVel = {};
+        currAcc = {};
+      } else {
+        currAcc = (newVel - prevVel) * (1.0 / dt);
+        currVel = newVel;
+      }
+      prevVel = currVel;
+      prevObjPos = objPos;
+      lastTickTime = nowSec;
+    }
+  }
 };
+
 } // namespace math_ceiling
