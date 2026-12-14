@@ -90,6 +90,10 @@ struct PlayerState {
   double tickTime = 0.0;
   bool isDead = false;
   bool rotVelInit = false;
+  double rotUnwrappedHist[5] = {};
+  double rotTimeHist[5] = {};
+  int rotHistCount = 0;
+  double lastUnwrappedRot = 0.0;
   math_ceiling::HybridQuinticSpring2D visualSpring;
 };
 
@@ -169,8 +173,7 @@ static void syncFakePlayer(PlayerObject *fake, PlayerObject *real) {
   fake->m_touchedGravityPortal = real->m_touchedGravityPortal;
   fake->m_ringRelatedSet = real->m_ringRelatedSet;
   fake->m_lastActivatedPortal = real->m_lastActivatedPortal;
-
-  if (fake->m_collisionLogTop)
+    if (fake->m_collisionLogTop)
     fake->m_collisionLogTop->removeAllObjects();
   if (fake->m_collisionLogBottom)
     fake->m_collisionLogBottom->removeAllObjects();
@@ -477,6 +480,7 @@ class $modify(MyBGL, GJBaseGameLayer) {
       return;
     GJBaseGameLayer::toggleFlipped(flip, noEffects);
   }
+
   void update(float dt) override {
     auto playLayer = geode::cast::typeinfo_cast<PlayLayer *>(this);
     bool isPlatformer = (m_player1 && m_player1->m_isPlatformer) ||
@@ -550,8 +554,7 @@ class $modify(MyBGL, GJBaseGameLayer) {
     bool origPlayerDied = m_playerDied;
     bool hasP1 = m_player1 != nullptr;
     bool hasP2 = m_player2 != nullptr;
-
-    if (m_objectLayer) {
+        if (m_objectLayer) {
       if (hasP1) {
         if (!m_fields->m_fakePlayer1 ||
             m_fields->m_fakePlayer1->getParent() != this) {
@@ -702,8 +705,7 @@ class $modify(MyBGL, GJBaseGameLayer) {
       g_extrapolating = false;
     };
 
-
- auto extrapolatePlayer = [&](PlayerObject *player, PlayerState &state,
+    auto extrapolatePlayer = [&](PlayerObject *player, PlayerState &state,
                                  const auto &pendingClicks, double tCurrent,
                                  double timeScale, bool &outHitSolid) {
       auto sortedClicks = pendingClicks;
@@ -743,7 +745,7 @@ class $modify(MyBGL, GJBaseGameLayer) {
       player->m_isDead = false;
     };
 
-    bool addedWaveTipP1 = false;
+     bool addedWaveTipP1 = false;
     bool addedWaveTipP2 = false;
 
     auto runPlayerVisualPipeline = [&](PlayerObject *realPlayer,
@@ -822,7 +824,7 @@ class $modify(MyBGL, GJBaseGameLayer) {
         math_ceiling::Vec2d smoothedPos64 = state.visualSpring.filter(
             targetPos64, targetVel64, lookaheadVel64, tCurrent,
             timing.framePeriod, g_springHalfLifeMs, nearSolidBoundary,
-            isPlayer2 ? 1 : 0);
+            isPlayer2 ? 1 : 0, timeScale);
 
         CCPoint smoothedPos = smoothedPos64.toCCPoint();
         CCPoint springDelta = smoothedPos - rawFakePos;
@@ -838,15 +840,61 @@ class $modify(MyBGL, GJBaseGameLayer) {
 
         if (g_enableRotHermite) {
           if (dtSeconds > 1e-4) {
-            double wrappedDelta = math_ceiling::shortestAngleDelta(
-                static_cast<double>(outOrigRot), targetRot);
+            double p0 = static_cast<double>(outOrigRot);
+            double wrappedDelta = math_ceiling::shortestAngleDelta(p0, targetRot);
             double unwrappedDelta = math_ceiling::unwrapAngleDelta(
-                static_cast<double>(outOrigRot), targetRot, state.rotVel,
-                dtSeconds);
-            double estRotVel1 = unwrappedDelta / dtSeconds;
+                p0, targetRot, state.rotVel, dtSeconds);
+
+            double v0 = state.rotVel;
+            int n = state.rotHistCount;
+            if (n >= 5) {
+              double dtAvg = (state.rotTimeHist[4] - state.rotTimeHist[0]) / 4.0;
+              if (dtAvg > 1e-6) {
+                const double *y = state.rotUnwrappedHist;
+                v0 = (3.0 * y[0] - 16.0 * y[1] + 36.0 * y[2] - 48.0 * y[3] +
+                      25.0 * y[4]) /
+                     (12.0 * dtAvg);
+              }
+            } else if (n >= 3) {
+              double dtAvg =
+                  (state.rotTimeHist[n - 1] - state.rotTimeHist[n - 3]) / 2.0;
+              if (dtAvg > 1e-6) {
+                v0 = (state.rotUnwrappedHist[n - 3] -
+                      4.0 * state.rotUnwrappedHist[n - 2] +
+                      3.0 * state.rotUnwrappedHist[n - 1]) /
+                     (2.0 * dtAvg);
+              }
+            }
+
+            double v1 = unwrappedDelta / dtSeconds;
+            if (n >= 4) {
+              double yExt[5] = {state.rotUnwrappedHist[n - 4],
+                                state.rotUnwrappedHist[n - 3],
+                                state.rotUnwrappedHist[n - 2],
+                                state.rotUnwrappedHist[n - 1],
+                                state.lastUnwrappedRot + unwrappedDelta};
+              double dtAvgExt = ((state.rotTimeHist[n - 1] + dtSeconds) -
+                                 state.rotTimeHist[n - 4]) /
+                                4.0;
+              if (dtAvgExt > 1e-6) {
+                v1 = (3.0 * yExt[0] - 16.0 * yExt[1] + 36.0 * yExt[2] -
+                      48.0 * yExt[3] + 25.0 * yExt[4]) /
+                     (12.0 * dtAvgExt);
+              }
+            }
+
+            double tickSpanSec = std::max(
+                dtSeconds,
+                static_cast<double>(state.tickTime > 0.f ? state.tickTime
+                                                         : 0.25f) /
+                    (60.0 * timeScale));
+            double u = std::clamp(dtSeconds / tickSpanSec, 0.0, 1.0);
+            double pTickEnd = p0 + (unwrappedDelta / std::max(u, 1e-3));
+            double m0 = v0 * tickSpanSec;
+            double m1 = v1 * tickSpanSec;
+
             double smoothRot = math_ceiling::evalCubicHermiteAngle(
-                static_cast<double>(outOrigRot), targetRot, state.rotVel,
-                estRotVel1, 1.0, dtSeconds);
+                p0, pTickEnd, m0, m1, u, tickSpanSec);
             realPlayer->setRotation(static_cast<float>(smoothRot));
 
             bool rotAliasSuspect = std::abs(unwrappedDelta - wrappedDelta) > 1.0;
@@ -865,9 +913,9 @@ class $modify(MyBGL, GJBaseGameLayer) {
       runPlayerVisualPipeline(m_player2, m_fields->m_fakePlayer2, m_fields->p2,
                               true, origP2, origP2Rob, origP2Rot, simulatedP2,
                               addedWaveTipP2);
-    }
+        }
 
-    bool cameraExtrapolated = false;
+     bool cameraExtrapolated = false;
     CameraState camState;
 
     if (hasObj && !dead && hasP1 && m_fields->p1.lastTime != 0.0) {
@@ -932,77 +980,78 @@ class $modify(MyBGL, GJBaseGameLayer) {
                   m_aboveShaderObjectLayer->getPosition() + camCorrection);
           }
         }
-
+      }
     }
-}
-GJBaseGameLayer::visit();
-if (hasP1 && addedWaveTipP1 && m_player1->m_waveTrail &&
-m_player1->m_waveTrail->m_pointArray &&
-m_player1->m_waveTrail->m_pointArray->count() > 0) {
-m_player1->m_waveTrail->m_pointArray->removeLastObject();
-}
-if (hasP2 && addedWaveTipP2 && m_player2->m_waveTrail &&
-m_player2->m_waveTrail->m_pointArray &&
-m_player2->m_waveTrail->m_pointArray->count() > 0) {
-m_player2->m_waveTrail->m_pointArray->removeLastObject();
-}
-if (cameraExtrapolated) {
-restoreCameraState(camState);
-m_gameState = origGameState;
-if (hasObj) {
-m_objectLayer->setPosition(origObj);
-m_objectLayer->setScaleX(origObjScaleX);
-m_objectLayer->setScaleY(origObjScaleY);
-m_objectLayer->setRotation(origObjRot);
-}
-restoreGroundState(m_groundLayer, groundState1);
-restoreGroundState(m_groundLayer2, groundState2);
-restoreNodePositions(m_fields->m_savedGroundChildren1, m_groundLayer);
-restoreNodePositions(m_fields->m_savedGroundChildren2, m_groundLayer2);
-restoreNodePositions(m_fields->m_savedMiddleground, m_middleground);
-if (hasBg) {
-m_background->setPosition(origBgPos);
-m_background->setScaleX(origBgScaleX);
-m_background->setScaleY(origBgScaleY);
-m_background->setRotation(origBgRot);
-}
-if (m_inShaderObjectLayer) {
-m_inShaderObjectLayer->setPosition(origInShaderObjPos);
-m_inShaderObjectLayer->setScaleX(origInShaderObjScaleX);
-m_inShaderObjectLayer->setScaleY(origInShaderObjScaleY);
-m_inShaderObjectLayer->setRotation(origInShaderObjRot);
-}
-if (m_aboveShaderObjectLayer) {
-m_aboveShaderObjectLayer->setPosition(origAboveShaderObjPos);
-m_aboveShaderObjectLayer->setScaleX(origAboveShaderObjScaleX);
-m_aboveShaderObjectLayer->setScaleY(origAboveShaderObjScaleY);
-m_aboveShaderObjectLayer->setRotation(origAboveShaderObjRot);
-}
-}
-if (hasP1 && simulatedP1) {
-m_player1->CCNode::setPosition(origP1);
-m_player1->m_position = origP1Rob;
-if (g_enableRotHermite)
-m_player1->setRotation(origP1Rot);
-}
-if (hasP2 && simulatedP2) {
-m_player2->CCNode::setPosition(origP2);
-m_player2->m_position = origP2Rob;
-if (g_enableRotHermite)
-m_player2->setRotation(origP2Rot);
-}
-m_playerDied = origPlayerDied;
-m_gameState.m_tweenActions = origTweenActions;
-m_resetActiveObjects = origResetActiveObjects;
-if (!cameraExtrapolated) {
-m_gameState.m_cameraOffset = origCameraOffset;
-m_gameState.m_cameraZoom = origCameraZoom;
-m_gameState.m_cameraAngle = origCameraAngle;
-m_gameState.m_cameraPosition = origCameraPosition;
-}
-m_fields->p1.steps = 0;
-m_fields->p2.steps = 0;
-}
+
+    GJBaseGameLayer::visit();
+
+    if (hasP1 && addedWaveTipP1 && m_player1->m_waveTrail &&
+        m_player1->m_waveTrail->m_pointArray &&
+        m_player1->m_waveTrail->m_pointArray->count() > 0) {
+      m_player1->m_waveTrail->m_pointArray->removeLastObject();
+    }
+    if (hasP2 && addedWaveTipP2 && m_player2->m_waveTrail &&
+        m_player2->m_waveTrail->m_pointArray &&
+        m_player2->m_waveTrail->m_pointArray->count() > 0) {
+      m_player2->m_waveTrail->m_pointArray->removeLastObject();
+    }
+    if (cameraExtrapolated) {
+      restoreCameraState(camState);
+      m_gameState = origGameState;
+      if (hasObj) {
+        m_objectLayer->setPosition(origObj);
+        m_objectLayer->setScaleX(origObjScaleX);
+        m_objectLayer->setScaleY(origObjScaleY);
+        m_objectLayer->setRotation(origObjRot);
+      }
+      restoreGroundState(m_groundLayer, groundState1);
+      restoreGroundState(m_groundLayer2, groundState2);
+      restoreNodePositions(m_fields->m_savedGroundChildren1, m_groundLayer);
+      restoreNodePositions(m_fields->m_savedGroundChildren2, m_groundLayer2);
+      restoreNodePositions(m_fields->m_savedMiddleground, m_middleground);
+      if (hasBg) {
+        m_background->setPosition(origBgPos);
+        m_background->setScaleX(origBgScaleX);
+        m_background->setScaleY(origBgScaleY);
+        m_background->setRotation(origBgRot);
+      }
+      if (m_inShaderObjectLayer) {
+        m_inShaderObjectLayer->setPosition(origInShaderObjPos);
+        m_inShaderObjectLayer->setScaleX(origInShaderObjScaleX);
+        m_inShaderObjectLayer->setScaleY(origInShaderObjScaleY);
+        m_inShaderObjectLayer->setRotation(origInShaderObjRot);
+      }
+      if (m_aboveShaderObjectLayer) {
+        m_aboveShaderObjectLayer->setPosition(origAboveShaderObjPos);
+        m_aboveShaderObjectLayer->setScaleX(origAboveShaderObjScaleX);
+        m_aboveShaderObjectLayer->setScaleY(origAboveShaderObjScaleY);
+        m_aboveShaderObjectLayer->setRotation(origAboveShaderObjRot);
+      }
+    }
+    if (hasP1 && simulatedP1) {
+      m_player1->CCNode::setPosition(origP1);
+      m_player1->m_position = origP1Rob;
+      if (g_enableRotHermite)
+        m_player1->setRotation(origP1Rot);
+    }
+    if (hasP2 && simulatedP2) {
+      m_player2->CCNode::setPosition(origP2);
+      m_player2->m_position = origP2Rob;
+      if (g_enableRotHermite)
+        m_player2->setRotation(origP2Rot);
+    }
+    m_playerDied = origPlayerDied;
+    m_gameState.m_tweenActions = origTweenActions;
+    m_resetActiveObjects = origResetActiveObjects;
+    if (!cameraExtrapolated) {
+      m_gameState.m_cameraOffset = origCameraOffset;
+      m_gameState.m_cameraZoom = origCameraZoom;
+      m_gameState.m_cameraAngle = origCameraAngle;
+      m_gameState.m_cameraPosition = origCameraPosition;
+    }
+    m_fields->p1.steps = 0;
+    m_fields->p2.steps = 0;
+  }
 };
 
 static bool isFakePlayer(PlayerObject *player) {
@@ -1138,14 +1187,36 @@ class $modify(MyPlayer, PlayerObject) {
       double dtSec = static_cast<double>(dt) / 60.0;
       if (dtSec > 1e-6) {
         double prevVel = state->rotVelInit ? state->rotVel : 0.0;
-        double sample = math_ceiling::unwrapAngleDelta(
-                            static_cast<double>(rotBefore),
-                            static_cast<double>(this->getRotation()),
-                            prevVel, dtSec) /
-                        dtSec;
-        state->rotVel = state->rotVelInit ? (prevVel * 0.35 + sample * 0.65)
-                                          : sample;
+        double unwrappedStep = math_ceiling::unwrapAngleDelta(
+            static_cast<double>(rotBefore),
+            static_cast<double>(this->getRotation()), prevVel, dtSec);
+        double sample = unwrappedStep / dtSec;
+        state->rotVel = sample;
         state->rotVelInit = true;
+
+        if (state->rotHistCount > 0 && (now - state->lastTime) > 0.1) {
+          state->rotHistCount = 0;
+        }
+        if (state->rotHistCount == 0) {
+          state->lastUnwrappedRot = static_cast<double>(rotBefore);
+          state->rotUnwrappedHist[0] = state->lastUnwrappedRot;
+          state->rotTimeHist[0] = now - dtSec;
+          state->rotHistCount = 1;
+        }
+
+        state->lastUnwrappedRot += unwrappedStep;
+        if (state->rotHistCount < 5) {
+          state->rotUnwrappedHist[state->rotHistCount] = state->lastUnwrappedRot;
+          state->rotTimeHist[state->rotHistCount] = now;
+          state->rotHistCount++;
+        } else {
+          for (int i = 0; i < 4; ++i) {
+            state->rotUnwrappedHist[i] = state->rotUnwrappedHist[i + 1];
+            state->rotTimeHist[i] = state->rotTimeHist[i + 1];
+          }
+          state->rotUnwrappedHist[4] = state->lastUnwrappedRot;
+          state->rotTimeHist[4] = now;
+        }
       }
       state->lastTime = now;
       state->lastVel = CCPoint(static_cast<float>(this->getCurrentXVelocity()),
@@ -1275,4 +1346,3 @@ class $modify(MyGJGroundLayer, GJGroundLayer) {
       GJGroundLayer::fadeOutGround(duration);
   }
 };
-
