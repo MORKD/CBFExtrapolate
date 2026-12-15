@@ -11,8 +11,22 @@ set(CMAKE_CXX_VISIBILITY_PRESET hidden)
 
 project(CBFExtrapolate VERSION 1.0.0)
 
+# src/displaylink.mm is Objective-C++ (CADisplayLink has no C API), and only
+# exists for the iOS target. OBJCXX isn't enabled in the project() call
+# above because doing so unconditionally would make CMake look for an
+# Objective-C++ compiler on Windows/Android too and fail those builds, so
+# it's enabled here instead, gated the same way the existing QuartzCore
+# linking below already is.
+if(IOS)
+    enable_language(OBJCXX)
+endif()
+
 # Add all source files inside src (recursively)
 file(GLOB_RECURSE SOURCES CONFIGURE_DEPENDS src/*.cpp)
+if(IOS)
+    file(GLOB_RECURSE OBJCXX_SOURCES CONFIGURE_DEPENDS src/*.mm)
+    list(APPEND SOURCES ${OBJCXX_SOURCES})
+endif()
 
 # Set up the mod binary
 add_library(${PROJECT_NAME} SHARED ${SOURCES})
