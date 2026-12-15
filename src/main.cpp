@@ -224,6 +224,53 @@ static void syncFakePlayer(PlayerObject *fake, PlayerObject *real) {
     fake->m_shipStreak->stopStroke();
 }
 
+// Particle/streak visual-parity sync: during the one visit() call per
+// frame where the real player is temporarily repositioned to its smoothed
+// visual position, these emitters/trails would otherwise stay anchored to
+// wherever the last real (non-smoothed) engine tick put them, visibly
+// detaching from the icon. Shifting them by the same delta and restoring
+// right after keeps them glued without touching particle lifetimes (only
+// CCNode::setPosition is called, nothing about emission state).
+//
+// Field names verified against geode-sdk/bindings 2.2081/GeometryDash.bro
+// (the exact GD/Geode version this mod targets per mod.json) rather than
+// assumed: m_playerGroundParticles, m_ufoClickParticles, m_dashParticles,
+// m_robotBurstParticles (all CCParticleSystemQuad*), m_regularTrail,
+// m_shipStreak (both CCMotionStreak*) all exist exactly as named. Note:
+// there is no m_shipDragParticles field on PlayerObject in these bindings
+// -- the nearest real fields for ship-form visuals are m_shipClickParticles
+// and m_vehicleGroundParticles, intentionally left out here since they
+// weren't part of what was actually asked for; say the word if you want
+// those added too.
+constexpr int kTrailSyncNodeCount = 6;
+
+static void shiftTrailAndParticleNodes(PlayerObject *player, CCPoint shift,
+                                       CCNode **outNodes, CCPoint *outOrigPos,
+                                       int &outCount) {
+  outCount = 0;
+  if (!player || (shift.x == 0.f && shift.y == 0.f))
+    return;
+  CCNode *candidates[kTrailSyncNodeCount] = {
+      player->m_playerGroundParticles, player->m_ufoClickParticles,
+      player->m_dashParticles,        player->m_robotBurstParticles,
+      player->m_regularTrail,          player->m_shipStreak};
+  for (CCNode *node : candidates) {
+    if (!node)
+      continue;
+    outOrigPos[outCount] = node->getPosition();
+    node->setPosition(outOrigPos[outCount] + shift);
+    outNodes[outCount] = node;
+    ++outCount;
+  }
+}
+
+static void restoreTrailAndParticleNodes(CCNode **nodes,
+                                         const CCPoint *origPos, int count) {
+  for (int i = 0; i < count; ++i) {
+    nodes[i]->setPosition(origPos[i]);
+  }
+}
+
 static bool isFakePlayer(PlayerObject *player);
 
 static void cleanUpFakePlayer(PlayerObject *&player) {
@@ -581,10 +628,16 @@ class $modify(MyBGL, GJBaseGameLayer) {
     CCPoint origP1 = {0, 0}, origP1Rob = {0, 0};
     float origP1Rot = 0.f;
     bool simulatedP1 = false;
+    CCNode *trailNodesP1[kTrailSyncNodeCount] = {};
+    CCPoint trailOrigPosP1[kTrailSyncNodeCount] = {};
+    int trailCountP1 = 0;
 
     CCPoint origP2 = {0, 0}, origP2Rob = {0, 0};
     float origP2Rot = 0.f;
     bool simulatedP2 = false;
+    CCNode *trailNodesP2[kTrailSyncNodeCount] = {};
+    CCPoint trailOrigPosP2[kTrailSyncNodeCount] = {};
+    int trailCountP2 = 0;
 
     bool hasObj = m_objectLayer != nullptr;
     CCPoint origObj = hasObj ? m_objectLayer->getPosition() : CCPoint{0, 0};
@@ -754,7 +807,10 @@ class $modify(MyBGL, GJBaseGameLayer) {
                                        CCPoint &outOrigPos,
                                        CCPoint &outOrigRobPos,
                                        float &outOrigRot, bool &outSimFlag,
-                                       bool &outAddedWaveTip) {
+                                       bool &outAddedWaveTip,
+                                       CCNode **outTrailNodes,
+                                       CCPoint *outTrailOrigPos,
+                                       int &outTrailCount) {
       if (!realPlayer || !fakePlayer || state.lastTime == 0.0 || dead)
         return;
 
@@ -828,6 +884,10 @@ class $modify(MyBGL, GJBaseGameLayer) {
 
         CCPoint smoothedPos = smoothedPos64.toCCPoint();
         CCPoint springDelta = smoothedPos - rawFakePos;
+
+        shiftTrailAndParticleNodes(realPlayer, smoothedPos - outOrigPos,
+                                   outTrailNodes, outTrailOrigPos,
+                                   outTrailCount);
 
         realPlayer->CCNode::setPosition(smoothedPos);
         realPlayer->m_position = rawFakeRobPos + springDelta;
@@ -908,11 +968,13 @@ class $modify(MyBGL, GJBaseGameLayer) {
 
     runPlayerVisualPipeline(m_player1, m_fields->m_fakePlayer1, m_fields->p1,
                             false, origP1, origP1Rob, origP1Rot, simulatedP1,
-                            addedWaveTipP1);
+                            addedWaveTipP1, trailNodesP1, trailOrigPosP1,
+                            trailCountP1);
     if (m_gameState.m_isDualMode) {
       runPlayerVisualPipeline(m_player2, m_fields->m_fakePlayer2, m_fields->p2,
                               true, origP2, origP2Rob, origP2Rot, simulatedP2,
-                              addedWaveTipP2);
+                              addedWaveTipP2, trailNodesP2, trailOrigPosP2,
+                              trailCountP2);
         }
 
      bool cameraExtrapolated = false;
@@ -984,6 +1046,9 @@ class $modify(MyBGL, GJBaseGameLayer) {
     }
 
     GJBaseGameLayer::visit();
+
+    restoreTrailAndParticleNodes(trailNodesP1, trailOrigPosP1, trailCountP1);
+    restoreTrailAndParticleNodes(trailNodesP2, trailOrigPosP2, trailCountP2);
 
     if (hasP1 && addedWaveTipP1 && m_player1->m_waveTrail &&
         m_player1->m_waveTrail->m_pointArray &&
@@ -1346,3 +1411,4 @@ class $modify(MyGJGroundLayer, GJGroundLayer) {
       GJGroundLayer::fadeOutGround(duration);
   }
 };
+
