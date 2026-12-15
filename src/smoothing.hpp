@@ -6,6 +6,17 @@
 
 #ifdef GEODE_IS_IOS
 #include <QuartzCore/CABase.h>
+
+// Implemented in displaylink.mm (Objective-C++ -- CADisplayLink has no C
+// API). Only actually linked in if CMakeLists.txt globs *.mm for the iOS
+// target; if that change hasn't been made, these symbols don't exist and
+// this file won't link, by design rather than by a silent no-op, since a
+// missing link error is the honest signal that the build-system half of
+// this change is still outstanding.
+extern "C" void cbfDisplayLinkStart();
+extern "C" void cbfDisplayLinkGetState(double *outTargetTimestamp,
+                                       double *outDuration,
+                                       double *outJitterEma, bool *outStarted);
 #endif
 
 using namespace geode::prelude;
@@ -38,31 +49,59 @@ struct DisplayTiming {
 
 inline DisplayTiming getDisplayAlignedTiming(double baseTimestampSec) {
 #ifdef GEODE_IS_IOS
-  static double s_lastMediaTime = 0.0;
-  static double s_emaPeriod = 1.0 / 60.0;
+  static bool s_linkStarted = false;
+  if (!s_linkStarted) {
+    cbfDisplayLinkStart();
+    s_linkStarted = true;
+  }
+
+  double targetTimestamp = 0.0, duration = 1.0 / 60.0, jitterEma = 0.0;
+  bool started = false;
+  cbfDisplayLinkGetState(&targetTimestamp, &duration, &jitterEma, &started);
 
   double mediaNow = CACurrentMediaTime();
-  if (s_lastMediaTime > 0.0) {
-    double measuredDt = mediaNow - s_lastMediaTime;
-    if (measuredDt > 0.002 && measuredDt < 0.05) {
-      s_emaPeriod = s_emaPeriod * 0.90 + measuredDt * 0.10;
+
+  // Old EMA-polling approximation, kept as the fallback for the real
+  // (short) window right after launch where the display link has been
+  // created but hasn't fired its first callback yet -- dispatch to the
+  // main queue in cbfDisplayLinkStart() is asynchronous, so this window
+  // genuinely exists and isn't just defensive paranoia.
+  if (!started || targetTimestamp <= 0.0 || duration <= 0.002 ||
+      duration >= 0.05) {
+    static double s_lastMediaTime = 0.0;
+    static double s_emaPeriod = 1.0 / 60.0;
+    if (s_lastMediaTime > 0.0) {
+      double measuredDt = mediaNow - s_lastMediaTime;
+      if (measuredDt > 0.002 && measuredDt < 0.05) {
+        s_emaPeriod = s_emaPeriod * 0.90 + measuredDt * 0.10;
+      }
     }
+    s_lastMediaTime = mediaNow;
+    double phase = std::fmod(mediaNow, s_emaPeriod);
+    if (phase < 0.0)
+      phase += s_emaPeriod;
+    double compensation =
+        std::clamp((s_emaPeriod - phase) * 0.50, 0.0, s_emaPeriod * 0.50);
+    return {baseTimestampSec + compensation, s_emaPeriod};
   }
-  s_lastMediaTime = mediaNow;
 
-  double targetInterval =
-      static_cast<double>(CCDirector::sharedDirector()->getAnimationInterval());
-  double framePeriod = (targetInterval > 0.002 && targetInterval < 0.05)
-                           ? (s_emaPeriod * 0.7 + targetInterval * 0.3)
-                           : s_emaPeriod;
+  // Steady state: targetTimestamp is the exact hardware compositor
+  // deadline the in-flight frame is being composited for, so "lead" is
+  // just how far ahead of now that deadline sits (clamped so a stale
+  // targetTimestamp can't go negative or exceed one frame).
+  double lead = std::clamp(targetTimestamp - mediaNow, 0.0, duration);
 
-  double phase = std::fmod(mediaNow, framePeriod);
-  if (phase < 0.0)
-    phase += framePeriod;
-  double timeToNextScanout = framePeriod - phase;
-  double compensation =
-      std::clamp(timeToNextScanout * 0.50, 0.0, framePeriod * 0.50);
-  return {baseTimestampSec + compensation, framePeriod};
+  // Jitter-adaptive attenuation: steady pacing gets the full lead;
+  // jittery pacing (a dropped frame, a ProMotion refresh-rate drop, a
+  // thermal stutter) pulls the lead factor back toward 0.5 so prediction
+  // doesn't overshoot into the stutter. jitterEma is normalized against
+  // duration so the same attenuation curve is meaningful at 60Hz, 120Hz,
+  // or an adaptive-sync refresh rate.
+  double jitterRatio = std::clamp(jitterEma / duration, 0.0, 1.0);
+  double leadFactor = 1.0 - jitterRatio * 0.5;
+  double compensation = lead * leadFactor;
+
+  return {baseTimestampSec + compensation, duration};
 #else
   double targetInterval =
       static_cast<double>(CCDirector::sharedDirector()->getAnimationInterval());
