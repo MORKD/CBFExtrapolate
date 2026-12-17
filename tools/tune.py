@@ -159,7 +159,7 @@ class Spring:
             p.hard_reset_floor_sq,
             (tvx * tvx + tvy * tvy) * frame_period * frame_period * p.teleport_margin_sq,
         )
-             if (mahal_sq > p.mahal_thresh and err_sq > 16.0) or err_sq > max_phys_step_sq:
+        if (mahal_sq > p.mahal_thresh and err_sq > 16.0) or err_sq > max_phys_step_sq:
             self.offset = (0.0, 0.0)
             self.velocity = (0.0, 0.0)
             self.prevVel = (tvx, tvy)
@@ -183,6 +183,8 @@ class Spring:
             self.velocity = (self.velocity[0], 0.0)
         self.lastNearSolidBoundary = near_boundary
 
+        # Overall half-life only sizes the bridge span (as in C++); the
+        # critically-damped decay below is per-axis, exactly like C++.
         half_life_sec = compute_optimal_half_life(
             math.sqrt(err_sq),
             math.hypot(tvx - self.prevVel[0], tvy - self.prevVel[1]),
@@ -190,6 +192,14 @@ class Spring:
             bias_ms,
             near_boundary,
             p,
+        )
+        half_life_x = compute_optimal_half_life(
+            abs(ex), abs(tvx - self.prevVel[0]), frame_period, bias_ms,
+            near_boundary, p,
+        )
+        half_life_y = compute_optimal_half_life(
+            abs(ey), abs(tvy - self.prevVel[1]), frame_period, bias_ms,
+            near_boundary, p,
         )
 
         if err_sq > 0.0025 and not self.bridging and dt > 1e-7 and not near_boundary:
@@ -228,18 +238,25 @@ class Spring:
         elif near_boundary:
             self.bridging = False
 
-        if dt > 1e-7:
-            wn = KD_CONST / half_life_sec
-            r = math.exp(-wn * dt)
-            a11 = r * (1.0 + wn * dt)
-            a12 = r * dt
-            a21 = -r * wn * wn * dt
-            a22 = r * (1.0 - wn * dt)
-
-            o0x, ov0x = self.offset[0], self.velocity[0]
-            o0y, ov0y = self.offset[1], self.velocity[1]
-            self.offset = (a11 * o0x + a12 * ov0x, a11 * o0y + a12 * ov0y)
-            self.velocity = (a21 * o0x + a22 * ov0x, a21 * o0y + a22 * ov0y)
+        off_sq = self.offset[0] ** 2 + self.offset[1] ** 2
+        if off_sq > 1e-12 and dt > 0.0:
+            # C++ floors each axis at 0.00035 (hard-coded), independent of min_hl
+            hl_x = max(half_life_x, 0.00035)
+            hl_y = max(half_life_y, 0.00035)
+            wx = KD_CONST / hl_x
+            wy = KD_CONST / hl_y
+            ex_ = math.exp(-wx * dt)
+            ey_ = math.exp(-wy * dt)
+            tmp_x = (self.velocity[0] + self.offset[0] * wx) * dt
+            tmp_y = (self.velocity[1] + self.offset[1] * wy) * dt
+            self.velocity = (
+                (self.velocity[0] - tmp_x * wx) * ex_,
+                (self.velocity[1] - tmp_y * wy) * ey_,
+            )
+            self.offset = (
+                (self.offset[0] + tmp_x) * ex_,
+                (self.offset[1] + tmp_y) * ey_,
+            )
         else:
             self.offset = (0.0, 0.0)
             self.velocity = (0.0, 0.0)
@@ -376,7 +393,7 @@ def main():
 
     if args.pareto:
         print(f"Running NSGA-II Pareto optimization ({args.trials} trials)...")
-        sampler = optuna.samplers.NSGA2Sampler(seed=args.seed)
+        sampler = optuna.samplers.NSGAIISampler(seed=args.seed)
         study = optuna.create_study(
             directions=["minimize", "minimize"], sampler=sampler
         )
