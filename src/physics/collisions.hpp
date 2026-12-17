@@ -18,6 +18,9 @@ void activateForTrajectory(EffectGameObject *obj, PlayerObject *player);
 
 inline bool activatingPortal(GJBaseGameLayer *pl, PlayerObject *player,
                              EffectGameObject *portal) {
+  if (!pl || !player || !portal)
+    return false;
+
   if (pl->canBeActivatedByPlayer(player, portal)) {
     if (Bot::get()->trajectory().playerHasActivated(player, portal)) {
       return false;
@@ -44,12 +47,11 @@ inline bool activatingPortal(GJBaseGameLayer *pl, PlayerObject *player,
          player->m_isRobot) ||
         ((portal->m_objectType == GameObjectType::CubePortal) &&
          (!(player->m_isShip || player->m_isBall || player->m_isBird ||
-            player->m_isDart || player->m_isSpider || player->m_isSwing)));
+            player->m_isDart || player->m_isSpider || player->m_isSwing ||
+            player->m_isRobot)));
 
     cocos2d::CCPoint position = player->getPosition();
-    // if (portal->m_objectType == GameObjectType::CubePortal) {
     player->switchedToMode(portal->m_objectType);
-    // }
 
     switch (portal->m_objectType) {
     case GameObjectType::ShipPortal:
@@ -78,8 +80,10 @@ inline bool activatingPortal(GJBaseGameLayer *pl, PlayerObject *player,
     }
 
     player->setPosition(position);
-    player->m_iconSprite->setPosition(position);
-    player->m_vehicleSprite->setPosition(position);
+    if (player->m_iconSprite)
+      player->m_iconSprite->setPosition(position);
+    if (player->m_vehicleSprite)
+      player->m_vehicleSprite->setPosition(position);
 
     player->m_lastPortalPos = portal->getPosition();
     player->m_lastActivatedPortal = portal;
@@ -93,41 +97,6 @@ inline bool activatingPortal(GJBaseGameLayer *pl, PlayerObject *player,
 
 void bumpPlayerFromGJBGL(GJBaseGameLayer *pl, PlayerObject *player,
                          EffectGameObject *object);
-
-// int handleRotatedCollisionInternal(
-//     PlayerObject* player,
-//     float dt,
-//     GameObject* object,
-//     cocos2d::CCRect* rect,
-//     bool p3,
-//     bool p4,
-//     bool isSlope
-// ) {
-//     cocos2d::CCPoint p1 = player->getPosition();
-//     player->rotateGameplayObject(object);
-//     for (auto& obj : player->m_maybeRotatedObjectsMap) {
-//         player->rotateGameplayObject(obj.second);
-//     }
-
-//     int ret = 0;
-//     if (isSlope) {
-//         player->collidedWithSlopeInternal(dt, object, p4);
-//     } else {
-//         ret = player->collidedWithObjectInternal(dt, object, *rect, p3);
-//     }
-
-//     cocos2d::CCPoint newPos = {
-//         player->getPosition().y - p1.y + p1.x,
-//         p1.y - player->getPosition().x + p1.x,
-//     };
-//     player->setPosition(newPos);
-//     player->unrotateGameplayObject(object);
-//     for (auto& obj : player->m_maybeRotatedObjectsMap) {
-//         player->unrotateGameplayObject(obj.second);
-//     }
-
-//     return ret;
-// }
 
 void collisionCheckObjects(GJBaseGameLayer *pl, PlayerObject *player,
                            gd::vector<GameObject *> *objects, int objectCount,
