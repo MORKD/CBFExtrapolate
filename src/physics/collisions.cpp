@@ -2,6 +2,7 @@
 
 #include <Geode/Enums.hpp>
 #include <Geode/Geode.hpp>
+#include <algorithm>
 
 #include "bot/bot.hpp"
 #include "gravity.hpp"
@@ -10,7 +11,6 @@
 
 namespace phys {
 int checkPlayerCollisions(GJBaseGameLayer *gameLayer, PlayerObject *player) {
-  // bool wasJustTeleported = player->m_wasTeleported;
   player->m_wasTeleported = false;
   player->m_ringJumpRelated = false;
   player->m_collidedTopMinY = 0.0;
@@ -64,7 +64,6 @@ int checkPlayerCollisions(GJBaseGameLayer *gameLayer, PlayerObject *player) {
        player->m_isSwing || player->m_isBall || player->m_isSpider ||
        gameLayer->m_gameState.m_isDualMode);
 
-  // bool isOutOfBounds = player->m_isOutOfBounds;
   player->m_isOutOfBounds = false;
 
   [[maybe_unused]] bool exceededBounds = false;
@@ -99,15 +98,8 @@ int checkPlayerCollisions(GJBaseGameLayer *gameLayer, PlayerObject *player) {
       return 0;
     }
     exceededBounds = true;
-  } else if (!player->m_maybeIsBoosted) {
-    // i don't know
   }
 
-  if (!groundExists || player->m_wasTeleported) {
-    // some goto
-  }
-
-  // TODO
   return 0;
 }
 
@@ -123,14 +115,12 @@ int collidedWithObjectInternal(PlayerObject *player, float, GameObject *object,
 
   GameObject *someObj = nullptr;
   cocos2d::CCRect playerRect;
-  // cocos2d::CCRect objectRect =
-  //     object ? object->getObjectRect() : cocos2d::CCRect{0, 0, 0, 0};
   if (p4->equals(cocos2d::CCRect{0.0, 0.0, 0.0, 0.0})) {
     someObj = object;
     playerRect = player->getObjectRect();
     if (object) {
       *p4 = object->getObjectRect();
-      playerRect = object->getObjectRect(); // yea idk either
+      playerRect = object->getObjectRect();
     }
   } else {
     someObj = nullptr;
@@ -151,11 +141,6 @@ int collidedWithObjectInternal(PlayerObject *player, float, GameObject *object,
   }
   if (player->m_wasOnSlope) {
     unk2 = unk2 + (player->m_isUpsideDown ? -1.0 : 1.0) * player->unk_584;
-  }
-
-  // bool idk = false;
-  if (someObj) {
-    // idk = someObj->m
   }
 
   return 0;
@@ -242,7 +227,6 @@ void activateForTrajectory(EffectGameObject *obj, PlayerObject *player) {
 void bumpPlayerFromGJBGL(GJBaseGameLayer *pl, PlayerObject *player,
                          EffectGameObject *object) {
   if (pl->canBeActivatedByPlayer(player, object)) {
-    // cocos2d::CCPoint p = cocos2d::CCPoint{0, -10};
     cocos2d::CCPoint objPos = object->getPosition();
 
     player->m_lastPortalPos = objPos;
@@ -284,66 +268,22 @@ void bumpPlayerFromGJBGL(GJBaseGameLayer *pl, PlayerObject *player,
   }
 }
 
-// int handleRotatedCollisionInternal(
-//     PlayerObject* player,
-//     float dt,
-//     GameObject* object,
-//     cocos2d::CCRect* rect,
-//     bool p3,
-//     bool p4,
-//     bool isSlope
-// ) {
-//     cocos2d::CCPoint p1 = player->getPosition();
-//     player->rotateGameplayObject(object);
-//     for (auto& obj : player->m_maybeRotatedObjectsMap) {
-//         player->rotateGameplayObject(obj.second);
-//     }
-
-//     int ret = 0;
-//     if (isSlope) {
-//         player->collidedWithSlopeInternal(dt, object, p4);
-//     } else {
-//         ret = player->collidedWithObjectInternal(dt, object, *rect, p3);
-//     }
-
-//     cocos2d::CCPoint newPos = {
-//         player->getPosition().y - p1.y + p1.x,
-//         p1.y - player->getPosition().x + p1.x,
-//     };
-//     player->setPosition(newPos);
-//     player->unrotateGameplayObject(object);
-//     for (auto& obj : player->m_maybeRotatedObjectsMap) {
-//         player->unrotateGameplayObject(obj.second);
-//     }
-
-//     return ret;
-// }
-
-static void *g_PlayerObject_getOrientedBox = nullptr;
-static void *g_PlayerObject_updateOrientedBox = nullptr;
-
-$execute {
-  g_PlayerObject_getOrientedBox =
-      reinterpret_cast<void *>(geode::base::get() + 0x38a8c0);
-  g_PlayerObject_updateOrientedBox =
-      reinterpret_cast<void *>(geode::base::get() + 0x19e5f0);
-}
-
 void collisionCheckObjects(GJBaseGameLayer *pl, PlayerObject *player,
                            gd::vector<GameObject *> *objects, int objectCount,
                            float dt, bool enableSolids) {
-  if (objectCount <= 0)
+  if (!pl || !player || !objects || objectCount <= 0)
     return;
 
   CCRect playerRect = player->getObjectRect();
 
-  [[maybe_unused]] float playerMinX = player->getObjectRect().getMinX();
-  [[maybe_unused]] float playerMaxX = player->getObjectRect().getMaxX();
-  [[maybe_unused]] float playerMinY = player->getObjectRect().getMinY();
-  [[maybe_unused]] float playerMaxY = player->getObjectRect().getMaxY();
+  [[maybe_unused]] float playerMinX = playerRect.getMinX();
+  [[maybe_unused]] float playerMaxX = playerRect.getMaxX();
+  [[maybe_unused]] float playerMinY = playerRect.getMinY();
+  [[maybe_unused]] float playerMaxY = playerRect.getMaxY();
 
-  for (int i = 0; i < objectCount; i++) {
-    GameObject *object = objects->at(i);
+  int maxIdx = std::min(objectCount, static_cast<int>(objects->size()));
+  for (int i = 0; i < maxIdx; i++) {
+    GameObject *object = (*objects)[i];
 
     if (!object)
       continue;
@@ -364,9 +304,10 @@ void collisionCheckObjects(GJBaseGameLayer *pl, PlayerObject *player,
         continue;
       }
 
-      if (pl->m_solidCollisionObjectsCount < pl->m_solidCollisionObjectsIndex) {
-        pl->m_solidCollisionObjects.at(pl->m_solidCollisionObjectsCount) =
-            object;
+      if (pl->m_solidCollisionObjectsCount < pl->m_solidCollisionObjectsIndex &&
+          static_cast<size_t>(pl->m_solidCollisionObjectsCount) <
+              pl->m_solidCollisionObjects.size()) {
+        pl->m_solidCollisionObjects[pl->m_solidCollisionObjectsCount] = object;
         pl->m_solidCollisionObjectsCount++;
       } else {
         pl->m_solidCollisionObjects.push_back(object);
@@ -386,8 +327,10 @@ void collisionCheckObjects(GJBaseGameLayer *pl, PlayerObject *player,
         continue;
       }
       if (pl->m_hazardCollisionObjectsCount <
-          pl->m_hazardCollisionObjectsIndex) {
-        pl->m_hazardCollisionObjects.at(pl->m_hazardCollisionObjectsCount) =
+              pl->m_hazardCollisionObjectsIndex &&
+          static_cast<size_t>(pl->m_hazardCollisionObjectsCount) <
+              pl->m_hazardCollisionObjects.size()) {
+        pl->m_hazardCollisionObjects[pl->m_hazardCollisionObjectsCount] =
             object;
         pl->m_hazardCollisionObjectsCount++;
       } else {
@@ -400,7 +343,7 @@ void collisionCheckObjects(GJBaseGameLayer *pl, PlayerObject *player,
     }
 
     auto bot = Bot::get();
-    EffectGameObject *obj = (EffectGameObject *)object;
+    EffectGameObject *obj = static_cast<EffectGameObject *>(object);
     if (!obj)
       continue;
 
@@ -424,14 +367,17 @@ void collisionCheckObjects(GJBaseGameLayer *pl, PlayerObject *player,
     }
 
     bool overlaps = true;
+    bool fixRadius =
+        pl->m_levelSettings && pl->m_levelSettings->m_fixRadiusCollision;
 
     if (object->m_shouldUseOuterOb &&
-        (!pl->m_levelSettings->m_fixRadiusCollision ||
-         object->m_objectRadius <= 0.0)) {
+        (!fixRadius || object->m_objectRadius <= 0.0)) {
       OBB2D *box = object->getOrientedBox();
       player->updateOrientedBox();
       OBB2D *playerBox = ((GameObject *)(player))->getOrientedBox();
-      overlaps = box->overlaps1Way(playerBox);
+      if (box && playerBox) {
+        overlaps = box->overlaps1Way(playerBox);
+      }
     }
 
     if (object->m_objectType == GameObjectType::Slope) {
@@ -440,8 +386,7 @@ void collisionCheckObjects(GJBaseGameLayer *pl, PlayerObject *player,
 
     if (!overlaps)
       continue;
-
-    switch (object->m_objectType) {
+          switch (object->m_objectType) {
     case GameObjectType::InverseGravityPortal:
       player->m_lastPortalPos = object->getPosition();
       player->m_lastActivatedPortal = object;
@@ -501,7 +446,8 @@ void collisionCheckObjects(GJBaseGameLayer *pl, PlayerObject *player,
     case GameObjectType::SpiderOrb:
     case GameObjectType::YellowJumpRing:
     case GameObjectType::TeleportOrb:
-      if (!player->m_touchingRings->containsObject(object)) {
+      if (player->m_touchingRings &&
+          !player->m_touchingRings->containsObject(object)) {
         player->m_touchingRings->addObject(object);
       }
       player->m_touchedRings.insert(object->m_uniqueID);
@@ -536,7 +482,7 @@ void collisionCheckObjects(GJBaseGameLayer *pl, PlayerObject *player,
         player->m_lastActivatedPortal = obj;
         activateForTrajectory(obj, player);
 
-        phys::propellPlayer(player, 0.8, false, 10);
+        phys::propellPlayer(player, 0.8f, false, 10);
         phys::flipGravity(player, !isFacingDown);
         player->m_padRingRelated = true;
       }
@@ -585,10 +531,6 @@ void collisionCheckObjects(GJBaseGameLayer *pl, PlayerObject *player,
           player->m_jumpPadRelated.insert({forceID, true});
         }
 
-        // void* fnPtr = reinterpret_cast<void*>(geode::base::get()
-        // + 0x4a9370); CCPoint force =
-        // (reinterpret_cast<CCPoint(*)(ForceBlockGameObject*,
-        // CCPoint)>(fnPtr))(forceBlock, player->getPosition());
         CCPoint force = forceBlock->calculateForceToTarget(player);
         player->m_stateForceVector += force;
       }
@@ -608,10 +550,7 @@ void collisionCheckObjects(GJBaseGameLayer *pl, PlayerObject *player,
       obj->activatedByPlayer(player);
 
       if (obj->m_isTouchTriggered) {
-        // Bot::get()->trajectory().scheduleAction(
-        //     [player, pl, obj]() {
         phys::triggerObject(obj, pl, player);
-        // }, 1);
       }
       break;
     default:
@@ -622,6 +561,9 @@ void collisionCheckObjects(GJBaseGameLayer *pl, PlayerObject *player,
 
 void triggerObject(EffectGameObject *object, GJBaseGameLayer *pl,
                    PlayerObject *player) {
+  if (!object || !pl || !player)
+    return;
+
   auto bot = Bot::get();
   bool isFake = (bot->trajectory().unsafeInner()->m_fakePlayer1 == player ||
                  bot->trajectory().unsafeInner()->m_fakePlayer2 == player);
@@ -629,23 +571,23 @@ void triggerObject(EffectGameObject *object, GJBaseGameLayer *pl,
   switch (object->m_objectID) {
   case 200:
     if (!isFake)
-      *(float *)(&pl->m_gameState.m_timeModRelated) = 0.7;
+      *(float *)(&pl->m_gameState.m_timeModRelated) = 0.7f;
     break;
   case 201:
     if (!isFake)
-      *(float *)(&pl->m_gameState.m_timeModRelated) = 0.9;
+      *(float *)(&pl->m_gameState.m_timeModRelated) = 0.9f;
     break;
   case 202:
     if (!isFake)
-      *(float *)(&pl->m_gameState.m_timeModRelated) = 1.1;
+      *(float *)(&pl->m_gameState.m_timeModRelated) = 1.1f;
     break;
   case 203:
     if (!isFake)
-      *(float *)(&pl->m_gameState.m_timeModRelated) = 1.3;
+      *(float *)(&pl->m_gameState.m_timeModRelated) = 1.3f;
     break;
   case 1334:
     if (!isFake)
-      *(float *)(&pl->m_gameState.m_timeModRelated) = 1.6;
+      *(float *)(&pl->m_gameState.m_timeModRelated) = 1.6f;
     break;
   case 2066: {
     if (object->m_followCPP) {
@@ -674,11 +616,6 @@ void triggerObject(EffectGameObject *object, GJBaseGameLayer *pl,
     phys::teleportPlayer(pl, (TeleportPortalObject *)object, player);
     break;
   }
-  // case 901: {
-  //     // geode::log::info("Triggering move command for object ID 901");
-  //     pl->triggerMoveCommand(object);
-  //     break;
-  // }
   default: {
     break;
   }
@@ -688,6 +625,9 @@ void triggerObject(EffectGameObject *object, GJBaseGameLayer *pl,
 }
 
 void checkSpawnObjects(GJBaseGameLayer *pl, PlayerObject *player) {
+  if (!pl || !player || !pl->m_spawnObjects)
+    return;
+
   CCPoint position = player->getPosition();
 
   cocos2d::CCArray *objects =
@@ -705,10 +645,12 @@ void checkSpawnObjects(GJBaseGameLayer *pl, PlayerObject *player) {
   int startingIndex = startIt == related0.end() ? 0 : startIt->second;
   bool goingBack = backIt != related1.end() && backIt->second;
 
-  for (int i = startingIndex; static_cast<unsigned int>(i) < objects->count();
-       i++) {
+  for (int i = startingIndex;
+       static_cast<unsigned int>(i) < objects->count(); i++) {
     SpawnTriggerGameObject *object =
         (SpawnTriggerGameObject *)objects->objectAtIndex(i);
+    if (!object)
+      continue;
     if (object->m_objectID != 2066 && object->m_objectID != 2900 &&
         object->m_objectID != 3022 && object->m_objectID != 901) {
       continue;
