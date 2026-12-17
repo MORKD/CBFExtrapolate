@@ -237,12 +237,29 @@ static void syncFakePlayer(PlayerObject *fake, PlayerObject *real) {
 // assumed: m_playerGroundParticles, m_ufoClickParticles, m_dashParticles,
 // m_robotBurstParticles (all CCParticleSystemQuad*), m_regularTrail,
 // m_shipStreak (both CCMotionStreak*) all exist exactly as named. Note:
-// there is no m_shipDragParticles field on PlayerObject in these bindings
-// -- the nearest real fields for ship-form visuals are m_shipClickParticles
-// and m_vehicleGroundParticles, intentionally left out here since they
-// weren't part of what was actually asked for; say the word if you want
-// those added too.
-constexpr int kTrailSyncNodeCount = 6;
+// m_shipClickParticles and m_vehicleGroundParticles are confirmed real
+// cocos2d::CCParticleSystemQuad* fields (GD 2.2081 GeometryDash.bro) and are
+// now synced below, same as the other particle emitters.
+//
+// m_iconSprite / m_vehicleSprite are also confirmed real and are included:
+// collisions.hpp's activatingPortal() already sets both of them to the
+// player's own absolute `position` in the same statement as
+// `player->setPosition(position)` (see the toggle*Mode block above it), which
+// is direct in-repo proof they are kept in absolute world coordinates in
+// lockstep with the player, not auto-following local-space children -- so
+// they belong in this same shift/restore list.
+//
+// m_robotSprite, m_spiderSprite and m_iconGlow are ALSO confirmed real and
+// CCNode-derived (GJRobotSprite : CCAnimatedSprite : cocos2d::CCSprite,
+// GJSpiderSprite : GJRobotSprite, per GeometryDash.bro), but there is no
+// equivalent in-repo evidence here for whether they are absolute-positioned
+// siblings (safe to shift, like the fields below) or ordinary local-space
+// children of the player node (where shifting by the same world-space delta
+// would double-apply the movement and overshoot on screen). Rather than
+// guess the node architecture, they are deliberately left out until that's
+// confirmed -- say the word and I'll either find confirming evidence or you
+// can confirm in-game which it is.
+constexpr int kTrailSyncNodeCount = 10;
 
 static void shiftTrailAndParticleNodes(PlayerObject *player, CCPoint shift,
                                        CCNode **outNodes, CCPoint *outOrigPos,
@@ -253,7 +270,9 @@ static void shiftTrailAndParticleNodes(PlayerObject *player, CCPoint shift,
   CCNode *candidates[kTrailSyncNodeCount] = {
       player->m_playerGroundParticles, player->m_ufoClickParticles,
       player->m_dashParticles,        player->m_robotBurstParticles,
-      player->m_regularTrail,          player->m_shipStreak};
+      player->m_regularTrail,          player->m_shipStreak,
+      player->m_shipClickParticles,   player->m_vehicleGroundParticles,
+      player->m_iconSprite,           player->m_vehicleSprite};
   for (CCNode *node : candidates) {
     if (!node)
       continue;
