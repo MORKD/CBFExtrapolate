@@ -7,8 +7,9 @@ using namespace geode::prelude;
 
 namespace phys {
 void startDashing(PlayerObject *player, DashRingObject *ring) {
-  if (player->m_isDashing)
-    return;
+  if (!player || !ring || player->m_isDashing)
+ return;
+
 
   player->m_isDashing = true;
   player->m_lastLandTime = 0.;
@@ -392,19 +393,16 @@ void ringJump(PlayerObject *player, RingObject *ring) {
   double velocity = gravityCoeff * yStart * gravity;
   player->setYVelocity(velocity, gravityCoeff);
 
-  if (!player->m_isBall && !player->m_isLocked && !player->m_isDashing) {
+    if (!player->m_isBall && !player->m_isLocked && !player->m_isDashing) {
     player->m_isRotating = false;
     player->m_isBallRotating2 = false;
     player->m_isBallRotating = false;
     player->m_rotationSpeed = 0.0;
-#ifdef GEODE_IS_WINDOWS
     player->runNormalRotation(0, 1.0);
-#endif
   } else {
-#ifdef GEODE_IS_WINDOWS
     player->runBallRotation2();
-#endif
   }
+
 
   cocos2d::CCPoint playerPos = player->getPosition();
   player->m_lastGroundedPos = playerPos;
