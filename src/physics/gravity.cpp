@@ -9,6 +9,9 @@ using namespace geode::prelude;
 
 namespace phys {
 void flipGravityInner(PlayerObject *player, bool gravity) {
+  if (!player)
+    return;
+
   bool ignoreUpsideDown =
       player->m_isDart && Bot::get()->replaySystem().m_maintainGravity;
 
@@ -24,10 +27,14 @@ void flipGravityInner(PlayerObject *player, bool gravity) {
     player->m_slopeFlipGravityRelated = !player->m_slopeFlipGravityRelated;
   }
 
-  player->m_collisionLogTop->removeAllObjects();
-  player->m_collisionLogBottom->removeAllObjects();
-  player->m_collisionLogLeft->removeAllObjects();
-  player->m_collisionLogRight->removeAllObjects();
+  if (player->m_collisionLogTop)
+    player->m_collisionLogTop->removeAllObjects();
+  if (player->m_collisionLogBottom)
+    player->m_collisionLogBottom->removeAllObjects();
+  if (player->m_collisionLogLeft)
+    player->m_collisionLogLeft->removeAllObjects();
+  if (player->m_collisionLogRight)
+    player->m_collisionLogRight->removeAllObjects();
 
   player->m_unk50C = -1;
   player->m_unk510 = -1;
@@ -48,17 +55,25 @@ void flipGravityInner(PlayerObject *player, bool gravity) {
 }
 
 void flipGravity(PlayerObject *player, bool gravity) {
-  if (player->m_isUpsideDown == gravity)
+  if (!player || player->m_isUpsideDown == gravity)
     return;
 
-  auto &gameState = GJBaseGameLayer::get()->m_gameState;
+  auto *bgl = GJBaseGameLayer::get();
+  if (!bgl || !bgl->m_levelSettings) {
+    flipGravityInner(player, gravity);
+    return;
+  }
+
+  auto &gameState = bgl->m_gameState;
 
   flipGravityInner(player, gravity);
   if (Bot::get()->trajectory().isFakePlayer(player) && !gameState.m_unkBool31 &&
-      gameState.m_isDualMode &&
-      !GJBaseGameLayer::get()->m_levelSettings->m_twoPlayerMode) {
+      gameState.m_isDualMode && !bgl->m_levelSettings->m_twoPlayerMode) {
     auto p1 = player;
     auto p2 = Bot::get()->trajectory().getOtherPlayer(player);
+    if (!p2)
+      return;
+
     if (!(p1->m_isShip == p2->m_isShip && p1->m_isBall == p2->m_isBall &&
           p1->m_isBird == p2->m_isBird && p1->m_isSpider == p2->m_isSpider &&
           p1->m_isRobot == p2->m_isRobot && p1->m_isSwing == p2->m_isSwing)) {
@@ -70,6 +85,9 @@ void flipGravity(PlayerObject *player, bool gravity) {
 }
 
 void propellPlayer(PlayerObject *player, float force, bool, int) {
+  if (!player)
+    return;
+
   player->m_maybeIsBoosted = true;
   player->m_isOnGround2 = false;
   player->m_isOnGround = false;
@@ -103,6 +121,9 @@ void propellPlayer(PlayerObject *player, float force, bool, int) {
 
 void bumpPlayer(PlayerObject *player, float force, int p2, bool playBumpEffect,
                 GameObject *object) {
+  if (!player)
+    return;
+
   if (player->m_isPlatformer || !player->m_fixRobotJump) {
     player->m_touchedPad = true;
   }
