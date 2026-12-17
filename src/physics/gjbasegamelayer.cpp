@@ -1,22 +1,34 @@
-
 #include "gjbasegamelayer.hpp"
 
 #include <Geode/Geode.hpp>
+#include <cmath>
 
 namespace phys {
 cocos2d::CCArray *getGroup(GJBaseGameLayer *pl, int groupID) {
-  // i'm too lazy to wait for geode to merge a bindings commit so yea
+  if (!pl)
+    return nullptr;
 
   if (groupID < 0)
     groupID = 0;
   if (groupID > 9999)
     groupID = 9999;
 
-  cocos2d::CCArray *group = pl->m_groups.at(groupID);
+  cocos2d::CCArray *group = nullptr;
+  if (static_cast<size_t>(groupID) < pl->m_groups.size()) {
+    group = pl->m_groups[groupID];
+  } else if (pl->m_groupDict) {
+    group = static_cast<cocos2d::CCArray *>(
+        pl->m_groupDict->objectForKey(groupID));
+  }
+
   if (!group) {
     group = cocos2d::CCArray::create();
-    pl->m_groupDict->setObject(group, groupID);
-    pl->m_groups.at(groupID) = group;
+    if (pl->m_groupDict) {
+      pl->m_groupDict->setObject(group, groupID);
+    }
+    if (static_cast<size_t>(groupID) < pl->m_groups.size()) {
+      pl->m_groups[groupID] = group;
+    }
   }
 
   return group;
@@ -25,16 +37,18 @@ cocos2d::CCArray *getGroup(GJBaseGameLayer *pl, int groupID) {
 float redirectPlayerForce(PlayerObject *player, float force,
                           float /* forceMod */, float /* forceMin */,
                           float /* forceMax */) {
-  // float forceSmaller = force * 0.01745329;
+  if (!player)
+    return 0.f;
+
   cocos2d::CCPoint velocityCoords = cocos2d::CCPoint{
       (float)player->m_platformerXVelocity, (float)player->m_yVelocity};
 
-  cocos2d::CCPoint p;
+  cocos2d::CCPoint p = velocityCoords;
 
-  float idk = force * 0.017453292 - atan2f(velocityCoords.y, velocityCoords.x);
-  if (idk != 0.0) {
-    float v11 = sin(idk);
-    float v12 = cos(idk);
+  float idk = force * 0.017453292f - atan2f(velocityCoords.y, velocityCoords.x);
+  if (idk != 0.0f) {
+    float v11 = std::sin(idk);
+    float v12 = std::cos(idk);
 
     p = cocos2d::CCPoint{
         (float)(velocityCoords.x * v11) - (float)(velocityCoords.y * v12),
@@ -42,11 +56,6 @@ float redirectPlayerForce(PlayerObject *player, float force,
   }
 
   velocityCoords = p;
-
-  // float length = velocityCoords.getLength();
-  // if (forceMax > 0.0 && length > forceMax) {
-
-  // }
 
   if (player->m_isSideways) {
     float x = velocityCoords.x;
@@ -61,15 +70,17 @@ float redirectPlayerForce(PlayerObject *player, float force,
     player->m_affectedByForces = true;
   }
 
-  return player->m_yVelocity;
+  return static_cast<float>(player->m_yVelocity);
 }
 
-// this function is a nightmare
 void teleportPlayer(GJBaseGameLayer *pl, TeleportPortalObject *object,
                     PlayerObject *player) {
+  if (!pl || !object)
+    return;
   if (!player) {
-    player = reinterpret_cast<PlayerObject *>(
-        reinterpret_cast<uintptr_t>(pl->m_varianceValues.data()) + 0xe5);
+    player = pl->m_player1;
+    if (!player)
+      return;
   }
   player->m_wasTeleported = true;
 
@@ -85,21 +96,19 @@ void teleportPlayer(GJBaseGameLayer *pl, TeleportPortalObject *object,
     int targetGroupID = object->m_targetGroupID;
     if (targetGroupID > 0) {
       cocos2d::CCArray *group = getGroup(pl, targetGroupID);
-      int groupLength = group->count();
-
-      float someFloat;
+      int groupLength = group ? static_cast<int>(group->count()) : 0;
 
       if (groupLength > 0) {
-        if (groupLength == 1) {
-          someFloat = 0.0;
-        } else {
-          someFloat = (float)rand() / (float)RAND_MAX;
-          if (someFloat == 1.0)
-            someFloat = 0.0;
+        int idx = 0;
+        if (groupLength > 1) {
+          float someFloat = (float)rand() / (float)RAND_MAX;
+          if (someFloat >= 1.0f)
+            someFloat = 0.0f;
+          idx = static_cast<int>(someFloat * groupLength);
         }
 
-        destination = (TeleportPortalObject *)group->objectAtIndex(
-            (int)(someFloat * groupLength));
+        destination = static_cast<TeleportPortalObject *>(
+            group->objectAtIndex(idx));
       }
     }
   }
@@ -148,11 +157,11 @@ void teleportPlayer(GJBaseGameLayer *pl, TeleportPortalObject *object,
 
   float forceRelated;
   if (destination) {
-    float gravityForceMod = 90.0;
+    float gravityForceMod = 90.0f;
     int objectID = object->m_objectID;
     if (objectID == 0x26 || objectID == 0x2eb || objectID == 0x2ed ||
         objectID == 0x810 || objectID == 0xb56) {
-      gravityForceMod = 180.0;
+      gravityForceMod = 180.0f;
     }
 
     float flipMod = (float)(object->isFlipX() ? 0xb4 : 1);
@@ -170,7 +179,7 @@ void teleportPlayer(GJBaseGameLayer *pl, TeleportPortalObject *object,
   } else {
     if (object->m_staticForceEnabled) {
       float force = object->m_staticForce;
-      if (force == 0.0 && !object->m_staticForceAdditive) {
+      if (force == 0.0f && !object->m_staticForceAdditive) {
         player->m_isAccelerating = false;
         player->m_yVelocity = 0.0;
         if (player->m_isPlatformer) {
@@ -178,18 +187,18 @@ void teleportPlayer(GJBaseGameLayer *pl, TeleportPortalObject *object,
           player->m_affectedByForces = false;
         }
       } else {
-        float forceMod = forceRelated * 0.01745329;
+        float forceMod = forceRelated * 0.01745329f;
 #ifdef GEODE_IS_WINDOWS
         cocos2d::CCPoint p = cocos2d::ccpForAngle(forceMod);
 #else
         cocos2d::CCPoint p = CCPoint{
-            (float)std::cos(((float)forceMod)),
-            (float)std::sin(((float)forceMod)),
-        }; // ccpForAngle isn't defined on macOS fsr
+            (float)std::cos((float)forceMod),
+            (float)std::sin((float)forceMod),
+        };
 #endif
 
         float length = p.getLength();
-        if (length > 0.0) {
+        if (length > 0.0f) {
           cocos2d::CCPoint forceVector = p * (force / length);
           if (player->m_isSideways) {
             float x = forceVector.x;
@@ -221,3 +230,4 @@ void teleportPlayer(GJBaseGameLayer *pl, TeleportPortalObject *object,
   }
 }
 } // namespace phys
+
