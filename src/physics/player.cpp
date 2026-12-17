@@ -8,8 +8,7 @@ using namespace geode::prelude;
 namespace phys {
 void startDashing(PlayerObject *player, DashRingObject *ring) {
   if (!player || !ring || player->m_isDashing)
- return;
-
+    return;
 
   player->m_isDashing = true;
   player->m_lastLandTime = 0.;
@@ -316,9 +315,16 @@ void ringJump(PlayerObject *player, RingObject *ring) {
       player->m_isBallRotating2 = false;
       player->m_isBallRotating = false;
       player->m_rotationSpeed = 0.0;
+#ifndef GEODE_IS_ANDROID
+      // same DropRing-only occurrence of the no-android-binding issue fixed
+      // further down for the non-ring rotation reset -- same two functions,
+      // same missing android32/android64 address in the 2.2081 bindings.
       player->runNormalRotation(0, 1.0);
+#endif
     } else {
+#ifndef GEODE_IS_ANDROID
       player->runBallRotation2();
+#endif
     }
     player->m_hasEverHitRing = true;
     player->m_isAccelerating = true;
@@ -393,14 +399,30 @@ void ringJump(PlayerObject *player, RingObject *ring) {
   double velocity = gravityCoeff * yStart * gravity;
   player->setYVelocity(velocity, gravityCoeff);
 
-    if (!player->m_isBall && !player->m_isLocked && !player->m_isDashing) {
+  if (!player->m_isBall && !player->m_isLocked && !player->m_isDashing) {
     player->m_isRotating = false;
     player->m_isBallRotating2 = false;
     player->m_isBallRotating = false;
     player->m_rotationSpeed = 0.0;
+#ifndef GEODE_IS_ANDROID
+    // 2.2081 GeometryDash.bro has real win/imac/m1/ios addresses for
+    // runNormalRotation(bool,float) but NO android32/android64 entry at all
+    // (confirmed: this .bro format does carry android tags when an address
+    // exists, e.g. the PAD declarations elsewhere in the file -- its total
+    // absence here means Geode has no bound address for this overload on
+    // Android). mod.json targets android, so calling this unconditionally
+    // risks a link failure or an unresolved-symbol crash on that platform
+    // specifically. Previously this whole block was Windows-only; that was
+    // needlessly narrow since macOS/iOS are also confirmed bound -- this
+    // widens it to "every platform except the one with no binding".
     player->runNormalRotation(0, 1.0);
+#endif
   } else {
+#ifndef GEODE_IS_ANDROID
+    // same reasoning: runBallRotation2() also has win/imac/m1/ios addresses
+    // and no android entry in the 2.2081 bindings.
     player->runBallRotation2();
+#endif
   }
 
 
@@ -452,6 +474,7 @@ bool playerIsFalling(PlayerObject *player) {
     }
   }
 
+  gravity = player->m_gravity;
   if (player->m_unkA99) {
     velocity = fabs(gravity);
   }
