@@ -10,8 +10,10 @@ Matches the exact C++ runtime observer math:
 - Critically-damped (zeta=1) ZOH state-space observer (wn = 1.67834699 / halfLifeSec)
 """
 import argparse
+import bisect
 import csv
 import math
+import os
 import sys
 from dataclasses import dataclass
 
@@ -290,6 +292,91 @@ def load_rows(path: str, player: int):
     return rows
 
 
+def load_truth(path: str, player: int):
+    """Real engine positions (telemetry_truth.csv): [(t, x, y)], time-sorted.
+
+    The game runs several update() substeps per frame at almost the same wall
+    clock instant; for equal/near-equal times only the last sample is kept,
+    because that is the position the renderer's `lastTime` refers to.
+    """
+    pts = []
+    with open(path, newline="") as f:
+        for r in csv.DictReader(f):
+            if int(r["player"]) != player:
+                continue
+            pts.append((float(r["tSec"]), float(r["x"]), float(r["y"])))
+    pts.sort(key=lambda q: q[0])
+    out = []
+    for q in pts:
+        if out and q[0] - out[-1][0] < 1e-5:
+            out[-1] = q
+        else:
+            out.append(q)
+    return out
+
+
+class Truth:
+    def __init__(self, pts):
+        self.pts = pts
+        self.ts = [q[0] for q in pts]
+
+    def at(self, t: float):
+        """Linear interpolation between real ticks; None outside the log."""
+        i = bisect.bisect_right(self.ts, t)
+        if i <= 0 or i >= len(self.pts):
+            return None
+        a, b = self.pts[i - 1], self.pts[i]
+        span = b[0] - a[0]
+        if span <= 1e-9:
+            return (b[1], b[2])
+        u = (t - a[0]) / span
+        return (a[1] + (b[1] - a[1]) * u, a[2] + (b[2] - a[2]) * u)
+
+    def last_tick_before(self, t: float):
+        """Zero-order hold (no extrapolation) baseline."""
+        i = bisect.bisect_right(self.ts, t)
+        if i <= 0 or i >= len(self.pts):
+            return None
+        return (self.pts[i - 1][1], self.pts[i - 1][2])
+
+
+def score_truth(rows, params: Params, truth: Truth, jerk_weight=1.0, lag_weight=1.0,
+                mode: str = "filter"):
+    """Score against real engine positions.
+
+    mse   = mean squared distance between what is shown and the true position
+            at the render time (px^2).
+    jerk  = mean squared second difference of the ERROR signal (shown - true),
+            i.e. judder the filter adds, with the path's own real acceleration
+            removed. (px^2)
+    mode: "filter" = the spring filter; "raw" = unsmoothed extrapolated target;
+          "hold" = last real tick, no extrapolation.
+    """
+    spring = Spring()
+    errs = []
+    for row in rows:
+        shown = spring.step(row, params)  # always advance the filter state
+        if mode == "raw":
+            shown = (row["targetX"], row["targetY"])
+        elif mode == "hold":
+            shown = truth.last_tick_before(row["tSec"])
+        t = truth.at(row["tSec"])
+        if t is None or shown is None:
+            continue
+        errs.append((shown[0] - t[0], shown[1] - t[1]))
+    n = len(errs)
+    if n < 3:
+        return float("inf"), float("inf"), float("inf")
+    mse = sum(ex * ex + ey * ey for ex, ey in errs) / n
+    jerk = 0.0
+    for i in range(2, n):
+        jx = errs[i][0] - 2.0 * errs[i - 1][0] + errs[i - 2][0]
+        jy = errs[i][1] - 2.0 * errs[i - 1][1] + errs[i - 2][1]
+        jerk += jx * jx + jy * jy
+    jerk /= n - 2
+    return jerk_weight * jerk + lag_weight * mse, jerk, mse
+
+
 def score(rows, params: Params, jerk_weight: float = 1.0, lag_weight: float = 1.0):
     spring = Spring()
     smoothed_xs, smoothed_ys, target_xs, target_ys = [], [], [], []
@@ -348,6 +435,13 @@ def main():
     ap.add_argument("--lag-weight", type=float, default=1.0)
     ap.add_argument("--seed", type=int, default=42)
     ap.add_argument(
+        "--truth",
+        default=None,
+        help="telemetry_truth.csv (default: next to csv_path). Strongly "
+        "recommended: scores against the real engine position instead of "
+        "against the extrapolated target.",
+    )
+    ap.add_argument(
         "--pareto",
         action="store_true",
         help="Run multi-objective NSGA-II (jerk vs lag)",
@@ -373,13 +467,38 @@ def main():
         sys.exit(1)
 
     train_rows, val_rows = split_train_val(rows, val_frac=0.3)
+
+    truth_path = args.truth or os.path.join(
+        os.path.dirname(os.path.abspath(args.csv_path)), "telemetry_truth.csv"
+    )
+    truth = None
+    if os.path.exists(truth_path):
+        pts = load_truth(truth_path, args.player)
+        if len(pts) >= 30:
+            truth = Truth(pts)
+    if truth is None:
+        print(
+            "WARNING: no usable telemetry_truth.csv -- falling back to scoring "
+            "against the extrapolated target, which is self-referential and "
+            "tends to reward 'no smoothing'. Re-record with the updated mod.\n",
+            file=sys.stderr,
+        )
+
+    def sc(r, p):
+        if truth is None:
+            return score(r, p, args.jerk_weight, args.lag_weight)
+        return score_truth(r, p, truth, args.jerk_weight, args.lag_weight)
+
+    if truth is not None:
+        for name in ("raw", "hold"):
+            _, bj, bm = score_truth(val_rows, Params(), truth, args.jerk_weight,
+                                    args.lag_weight, mode=name)
+            label = ("unsmoothed extrapolated target" if name == "raw"
+                     else "no extrapolation (last real tick)")
+            print(f"Baseline [val] {label}: mse={bm:.6f} px^2, jerk={bj:.6f}")
     defaults = Params()
-    def_train_s, def_train_j, def_train_l = score(
-        train_rows, defaults, args.jerk_weight, args.lag_weight
-    )
-    def_val_s, def_val_j, def_val_l = score(
-        val_rows, defaults, args.jerk_weight, args.lag_weight
-    )
+    def_train_s, def_train_j, def_train_l = sc(train_rows, defaults)
+    def_val_s, def_val_j, def_val_l = sc(val_rows, defaults)
 
     print(
         f"Loaded {len(rows)} rows (train={len(train_rows)}, val={len(val_rows)}) for player {args.player}."
@@ -400,7 +519,7 @@ def main():
 
         def pareto_obj(trial):
             p = sample_params(trial)
-            _, j, l = score(train_rows, p, args.jerk_weight, args.lag_weight)
+            _, j, l = sc(train_rows, p)
             return j, l
 
         study.optimize(pareto_obj, n_trials=args.trials)
@@ -411,7 +530,7 @@ def main():
         )
         for idx, t in enumerate(pareto_trials[:10]):
             p = Params(**t.params)
-            _, vj, vl = score(val_rows, p, args.jerk_weight, args.lag_weight)
+            _, vj, vl = sc(val_rows, p)
             print(
                 f"  [{idx+1}] train(jerk={t.values[0]:.6f}, lag={t.values[1]:.6f}) | "
                 f"val(jerk={vj:.6f}, lag={vl:.6f}) | "
@@ -426,14 +545,12 @@ def main():
 
         def cma_obj(trial):
             p = sample_params(trial)
-            s, _, _ = score(train_rows, p, args.jerk_weight, args.lag_weight)
+            s, _, _ = sc(train_rows, p)
             return s
 
         study.optimize(cma_obj, n_trials=args.trials)
         best_p = Params(**study.best_params)
-        val_s, val_j, val_l = score(
-            val_rows, best_p, args.jerk_weight, args.lag_weight
-        )
+        val_s, val_j, val_l = sc(val_rows, best_p)
         imp = 100.0 * (1.0 - val_s / def_val_s) if def_val_s > 0 else 0.0
 
         print(f"\nValidation improvement over defaults: {imp:.2f}%")
