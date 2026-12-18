@@ -13,6 +13,11 @@ namespace telemetry {
 
 struct Sink {
   FILE *file = nullptr;
+  // Ground truth: the real engine position right after each real
+  // PlayerObject::update(), written to telemetry_truth.csv. tune.py joins this
+  // to the render rows by time so it can score against what the engine
+  // actually produced instead of against the extrapolated target.
+  FILE *truthFile = nullptr;
   std::mutex mtx;
   bool enabled = false;
 
@@ -41,10 +46,33 @@ struct Sink {
                 file);
         }
       }
-    } else if (file) {
-      fclose(file);
-      file = nullptr;
+      auto truthPath = Mod::get()->getSaveDir() / "telemetry_truth.csv";
+      truthFile = fopen(truthPath.string().c_str(), "a");
+      if (truthFile) {
+        fseek(truthFile, 0, SEEK_END);
+        if (ftell(truthFile) == 0)
+          fputs("tSec,player,x,y\n", truthFile);
+      }
+    } else {
+      if (file) {
+        fclose(file);
+        file = nullptr;
+      }
+      if (truthFile) {
+        fclose(truthFile);
+        truthFile = nullptr;
+      }
     }
+  }
+
+  void logTruthSample(double tSec, int player, double x, double y) {
+    std::lock_guard<std::mutex> lock(mtx);
+    if (!enabled || !truthFile)
+      return;
+    static uint64_t truthRows = 0;
+    fprintf(truthFile, "%.6f,%d,%.6f,%.6f\n", tSec, player, x, y);
+    if ((++truthRows & 0x3F) == 0)
+      fflush(truthFile);
   }
 
   void logPositionSample(double tSec, int player, double dtSec,
