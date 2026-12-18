@@ -1303,6 +1303,13 @@ class $modify(MyPlayer, PlayerObject) {
         }
       }
       state->lastTime = now;
+      if (telemetry::enabled() && gameLayer) {
+        // Ground truth for tools/tune.py: the real engine position at `now`.
+        telemetry::Sink::get().logTruthSample(
+            now, this == gameLayer->m_player1 ? 0 : 1,
+            static_cast<double>(this->getPositionX()),
+            static_cast<double>(this->getPositionY()));
+      }
       state->lastVel = CCPoint(static_cast<float>(this->getCurrentXVelocity()),
                                static_cast<float>(this->m_yVelocity));
       state->lastDt += dt;
