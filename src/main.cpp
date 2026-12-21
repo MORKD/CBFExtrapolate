@@ -97,83 +97,143 @@ struct PlayerState {
   math_ceiling::HybridQuinticSpring2D visualSpring;
 };
 
+// ---------------------------------------------------------------------------
+// Bindings contract (read this before touching syncFakePlayer or the trail/
+// particle sync list below).
+//
+// mod.json pins this mod to exactly GD/Geode-bindings 2.2081 on every
+// platform. Every `PlayerObject::m_*` field this file touches was verified
+// against geode-sdk/bindings 2.2081/GeometryDash.bro at that version, not
+// assumed. If you ever bump mod.json's "gd" versions to target a newer GD
+// build:
+//   1. CBF_SYNCED_PLAYER_FIELDS below is syncFakePlayer's single source of
+//      truth -- every field the fake player needs copied from the real one
+//      lives in that one list, and nowhere else.
+//   2. If a field was renamed or removed upstream, CBF_SYNCED_PLAYER_FIELDS
+//      (and the hand-written special cases right after it in syncFakePlayer)
+//      will fail to COMPILE against the new bindings, which is exactly the
+//      "fail loud instead of silently drifting" behavior we want here --
+//      there's no separate runtime check to keep in sync, because the
+//      compiler already is the check.
+//   3. The particle/trail field list a little further down (candidates[] in
+//      shiftTrailAndParticleNodes) has no such compile-time guard since it
+//      reads CCNode* pointers that exist on every GD build regardless of
+//      version; re-verify those field names by hand against the new .bro
+//      instead.
+#define CBF_SYNCED_PLAYER_FIELDS(X)                                          \
+  X(m_position)                                                              \
+  X(m_positionX)                                                             \
+  X(m_positionY)                                                             \
+  X(m_unmodifiedPositionX)                                                   \
+  X(m_unmodifiedPositionY)                                                   \
+  X(m_lastPosition)                                                          \
+  X(m_lastPortalPos)                                                         \
+  X(m_yVelocity)                                                             \
+  X(m_platformerXVelocity)                                                   \
+  X(m_xVelocityRelated)                                                      \
+  X(m_xVelocityRelated2)                                                     \
+  X(m_gravity)                                                               \
+  X(m_gravityMod)                                                            \
+  X(m_speedMultiplier)                                                       \
+  X(m_playerSpeed)                                                           \
+  X(m_vehicleSize)                                                           \
+  X(m_isUpsideDown)                                                          \
+  X(m_isOnGround)                                                            \
+  X(m_isOnGround2)                                                           \
+  X(m_isOnGround3)                                                           \
+  X(m_isOnGround4)                                                           \
+  X(m_isOnSlope)                                                             \
+  X(m_wasOnSlope)                                                            \
+  X(m_slopeRotation)                                                         \
+  X(m_slopeAngle)                                                            \
+  X(m_slopeAngleRadians)                                                     \
+  X(m_currentSlope)                                                          \
+  X(m_currentPotentialSlope)                                                 \
+  X(m_lastGroundObject)                                                      \
+  X(m_preLastGroundObject)                                                   \
+  X(m_maybeLastGroundObject)                                                 \
+  X(m_collidingWithSlopeId)                                                  \
+  X(m_slopeFlipGravityRelated)                                               \
+  X(m_potentialSlopeMap)                                                     \
+  X(m_collidedObject)                                                        \
+  X(m_collidingWithLeft)                                                     \
+  X(m_collidingWithRight)                                                    \
+  X(m_isCollidingWithSlope)                                                  \
+  X(m_maybeIsColliding)                                                      \
+  X(m_maybeTouchedBreakableBlock)                                            \
+  X(m_touchedPad)                                                            \
+  X(m_isGoingLeft)                                                           \
+  X(m_isSideways)                                                            \
+  X(m_lastCollisionBottom)                                                   \
+  X(m_lastCollisionTop)                                                      \
+  X(m_lastCollisionLeft)                                                     \
+  X(m_lastCollisionRight)                                                    \
+  X(m_collidedTopMinY)                                                       \
+  X(m_collidedBottomMaxY)                                                    \
+  X(m_collidedLeftMaxX)                                                      \
+  X(m_collidedRightMinX)                                                     \
+  X(m_touchedRings)                                                          \
+  X(m_touchedRing)                                                           \
+  X(m_touchedCustomRing)                                                     \
+  X(m_touchedGravityPortal)                                                  \
+  X(m_ringRelatedSet)                                                        \
+  X(m_lastActivatedPortal)                                                   \
+  X(m_holdingLeft)                                                           \
+  X(m_holdingRight)                                                          \
+  X(m_holdingButtons)                                                        \
+  X(m_jumpBuffered)                                                          \
+  X(m_wasJumpBuffered)                                                       \
+  X(m_hasEverJumped)                                                         \
+  X(m_isDashing)                                                             \
+  X(m_isDead)                                                                \
+  X(m_inputsLocked)                                                          \
+  X(m_totalTime)                                                             \
+  X(m_isShip)                                                                \
+  X(m_isBird)                                                                \
+  X(m_isBall)                                                                \
+  X(m_isDart)                                                                \
+  X(m_isRobot)                                                               \
+  X(m_isSpider)                                                              \
+  X(m_isSwing)                                                               \
+  X(m_stateHitHead)                                                          \
+  X(m_stateDartSlide)                                                        \
+  X(m_stateNoAutoJump)                                                       \
+  X(m_stateFlipGravity)                                                      \
+  X(m_stateForce)                                                            \
+  X(m_stateForceVector)                                                      \
+  X(m_jumpPadRelated)                                                        \
+  X(m_dashX)                                                                 \
+  X(m_dashY)                                                                 \
+  X(m_dashAngle)                                                             \
+  X(m_dashStartTime)                                                         \
+  X(m_dashRing)
+
 static void syncFakePlayer(PlayerObject *fake, PlayerObject *real) {
   if (!fake || !real)
     return;
   fake->copyAttributes(real);
   fake->setPosition(real->getPosition());
   fake->setRotation(real->getRotation());
-  fake->m_position = real->m_position;
-  fake->m_positionX = real->m_positionX;
-  fake->m_positionY = real->m_positionY;
-  fake->m_unmodifiedPositionX = real->m_unmodifiedPositionX;
-  fake->m_unmodifiedPositionY = real->m_unmodifiedPositionY;
-  fake->m_lastPosition = real->m_lastPosition;
-  fake->m_lastPortalPos = real->m_lastPortalPos;
 
-  fake->m_yVelocity = real->m_yVelocity;
-  fake->m_platformerXVelocity = real->m_platformerXVelocity;
-  fake->m_xVelocityRelated = real->m_xVelocityRelated;
-  fake->m_xVelocityRelated2 = real->m_xVelocityRelated2;
-  fake->m_gravity = real->m_gravity;
-  fake->m_gravityMod = real->m_gravityMod;
-  fake->m_speedMultiplier = real->m_speedMultiplier;
-  fake->m_playerSpeed = real->m_playerSpeed;
-  fake->m_vehicleSize = real->m_vehicleSize;
-  fake->m_isUpsideDown = real->m_isUpsideDown;
+  // Every plain field-for-field copy lives in CBF_SYNCED_PLAYER_FIELDS
+  // above; add new fields there, not here.
+#define CBF_COPY_FIELD(name) fake->name = real->name;
+  CBF_SYNCED_PLAYER_FIELDS(CBF_COPY_FIELD)
+#undef CBF_COPY_FIELD
+
+  // The handful of fields below aren't plain copies (they need a setter, a
+  // deep copy of a list, or a deliberately different value on the fake
+  // player), so they stay hand-written rather than going in the X-macro.
   fake->setFlipY(real->isFlipY());
   fake->setFlipX(real->isFlipX());
 
-  fake->m_isOnGround = real->m_isOnGround;
-  fake->m_isOnGround2 = real->m_isOnGround2;
-  fake->m_isOnGround3 = real->m_isOnGround3;
-  fake->m_isOnGround4 = real->m_isOnGround4;
-  fake->m_isOnSlope = real->m_isOnSlope;
-  fake->m_wasOnSlope = real->m_wasOnSlope;
-  fake->m_slopeRotation = real->m_slopeRotation;
-  fake->m_slopeAngle = real->m_slopeAngle;
-  fake->m_slopeAngleRadians = real->m_slopeAngleRadians;
-  fake->m_currentSlope = real->m_currentSlope;
-  fake->m_currentPotentialSlope = real->m_currentPotentialSlope;
-  fake->m_lastGroundObject = real->m_lastGroundObject;
-  fake->m_preLastGroundObject = real->m_preLastGroundObject;
-  fake->m_maybeLastGroundObject = real->m_maybeLastGroundObject;
-  fake->m_collidingWithSlopeId = real->m_collidingWithSlopeId;
-  fake->m_slopeFlipGravityRelated = real->m_slopeFlipGravityRelated;
-  fake->m_potentialSlopeMap = real->m_potentialSlopeMap;
-
-  fake->m_collidedObject = real->m_collidedObject;
-  fake->m_collidingWithLeft = real->m_collidingWithLeft;
-  fake->m_collidingWithRight = real->m_collidingWithRight;
-  fake->m_isCollidingWithSlope = real->m_isCollidingWithSlope;
-  fake->m_maybeIsColliding = real->m_maybeIsColliding;
-  fake->m_maybeTouchedBreakableBlock = real->m_maybeTouchedBreakableBlock;
-  fake->m_touchedPad = real->m_touchedPad;
-  fake->m_isGoingLeft = real->m_isGoingLeft;
-  fake->m_isSideways = real->m_isSideways;
-
-  fake->m_lastCollisionBottom = real->m_lastCollisionBottom;
-  fake->m_lastCollisionTop = real->m_lastCollisionTop;
-  fake->m_lastCollisionLeft = real->m_lastCollisionLeft;
-  fake->m_lastCollisionRight = real->m_lastCollisionRight;
-  fake->m_collidedTopMinY = real->m_collidedTopMinY;
-  fake->m_collidedBottomMaxY = real->m_collidedBottomMaxY;
-  fake->m_collidedLeftMaxX = real->m_collidedLeftMaxX;
-  fake->m_collidedRightMinX = real->m_collidedRightMinX;
-
-  fake->m_touchedRings = real->m_touchedRings;
   if (fake->m_touchingRings && real->m_touchingRings) {
     fake->m_touchingRings->removeAllObjects();
     for (unsigned int i = 0; i < real->m_touchingRings->count(); i++) {
       fake->m_touchingRings->addObject(real->m_touchingRings->objectAtIndex(i));
     }
   }
-  fake->m_touchedRing = real->m_touchedRing;
-  fake->m_touchedCustomRing = real->m_touchedCustomRing;
-  fake->m_touchedGravityPortal = real->m_touchedGravityPortal;
-  fake->m_ringRelatedSet = real->m_ringRelatedSet;
-  fake->m_lastActivatedPortal = real->m_lastActivatedPortal;
-    if (fake->m_collisionLogTop)
+  if (fake->m_collisionLogTop)
     fake->m_collisionLogTop->removeAllObjects();
   if (fake->m_collisionLogBottom)
     fake->m_collisionLogBottom->removeAllObjects();
@@ -182,39 +242,7 @@ static void syncFakePlayer(PlayerObject *fake, PlayerObject *real) {
   if (fake->m_collisionLogRight)
     fake->m_collisionLogRight->removeAllObjects();
 
-  fake->m_holdingLeft = real->m_holdingLeft;
-  fake->m_holdingRight = real->m_holdingRight;
-  fake->m_holdingButtons = real->m_holdingButtons;
-  fake->m_jumpBuffered = real->m_jumpBuffered;
-  fake->m_wasJumpBuffered = real->m_wasJumpBuffered;
-  fake->m_hasEverJumped = real->m_hasEverJumped;
-  fake->m_isDashing = real->m_isDashing;
-  fake->m_isDead = real->m_isDead;
-  fake->m_inputsLocked = real->m_inputsLocked;
-  fake->m_totalTime = real->m_totalTime;
-
-  fake->m_isShip = real->m_isShip;
-  fake->m_isBird = real->m_isBird;
-  fake->m_isBall = real->m_isBall;
-  fake->m_isDart = real->m_isDart;
-  fake->m_isRobot = real->m_isRobot;
-  fake->m_isSpider = real->m_isSpider;
-  fake->m_isSwing = real->m_isSwing;
   fake->m_playEffects = false;
-
-  fake->m_stateHitHead = real->m_stateHitHead;
-  fake->m_stateDartSlide = real->m_stateDartSlide;
-  fake->m_stateNoAutoJump = real->m_stateNoAutoJump;
-  fake->m_stateFlipGravity = real->m_stateFlipGravity;
-  fake->m_stateForce = real->m_stateForce;
-  fake->m_stateForceVector = real->m_stateForceVector;
-  fake->m_jumpPadRelated = real->m_jumpPadRelated;
-
-  fake->m_dashX = real->m_dashX;
-  fake->m_dashY = real->m_dashY;
-  fake->m_dashAngle = real->m_dashAngle;
-  fake->m_dashStartTime = real->m_dashStartTime;
-  fake->m_dashRing = real->m_dashRing;
 
   if (fake->m_waveTrail && fake->m_waveTrail->m_pointArray)
     fake->m_waveTrail->m_pointArray->removeAllObjects();
@@ -400,6 +428,36 @@ class $modify(MyBGL, GJBaseGameLayer) {
       g->m_cameraRotated = s.cameraRotated;
     }
   }
+
+  // Position/scale/rotation snapshot for a single CCNode layer (object
+  // layer, background, in/above-shader object layers). visit() saves one of
+  // these per layer before extrapolating the camera, then restores it
+  // verbatim if that extrapolation actually ran (cameraExtrapolated) --
+  // replaces what used to be 4 loose orig*Pos/Scale/Rot locals per layer.
+  struct NodeTransformSnapshot {
+    cocos2d::CCNode *node = nullptr;
+    cocos2d::CCPoint position = {0.f, 0.f};
+    float scaleX = 1.f, scaleY = 1.f, rotation = 0.f;
+
+    void save(cocos2d::CCNode *n) {
+      node = n;
+      if (node) {
+        position = node->getPosition();
+        scaleX = node->getScaleX();
+        scaleY = node->getScaleY();
+        rotation = node->getRotation();
+      }
+    }
+
+    void restore() const {
+      if (!node)
+        return;
+      node->setPosition(position);
+      node->setScaleX(scaleX);
+      node->setScaleY(scaleY);
+      node->setRotation(rotation);
+    }
+  };
 
   struct SavedNodeState {
     cocos2d::CCNode *node;
@@ -659,10 +717,8 @@ class $modify(MyBGL, GJBaseGameLayer) {
     int trailCountP2 = 0;
 
     bool hasObj = m_objectLayer != nullptr;
-    CCPoint origObj = hasObj ? m_objectLayer->getPosition() : CCPoint{0, 0};
-    float origObjScaleX = hasObj ? m_objectLayer->getScaleX() : 1.f;
-    float origObjScaleY = hasObj ? m_objectLayer->getScaleY() : 1.f;
-    float origObjRot = hasObj ? m_objectLayer->getRotation() : 0.f;
+    NodeTransformSnapshot objLayerSnap;
+    objLayerSnap.save(m_objectLayer);
 
     GroundState groundState1 = saveGroundState(m_groundLayer);
     GroundState groundState2 = saveGroundState(m_groundLayer2);
@@ -675,32 +731,14 @@ class $modify(MyBGL, GJBaseGameLayer) {
                                m_fields->m_savedGroundChildren2);
     saveNodePositionsRecursive(m_middleground, m_fields->m_savedMiddleground);
 
-    float origInShaderObjScaleX =
-        m_inShaderObjectLayer ? m_inShaderObjectLayer->getScaleX() : 1.f;
-    float origInShaderObjScaleY =
-        m_inShaderObjectLayer ? m_inShaderObjectLayer->getScaleY() : 1.f;
-    float origInShaderObjRot =
-        m_inShaderObjectLayer ? m_inShaderObjectLayer->getRotation() : 0.f;
-    CCPoint origInShaderObjPos = m_inShaderObjectLayer
-                                     ? m_inShaderObjectLayer->getPosition()
-                                     : CCPoint{0, 0};
+    NodeTransformSnapshot inShaderSnap;
+    inShaderSnap.save(m_inShaderObjectLayer);
 
-    float origAboveShaderObjScaleX =
-        m_aboveShaderObjectLayer ? m_aboveShaderObjectLayer->getScaleX() : 1.f;
-    float origAboveShaderObjScaleY =
-        m_aboveShaderObjectLayer ? m_aboveShaderObjectLayer->getScaleY() : 1.f;
-    float origAboveShaderObjRot = m_aboveShaderObjectLayer
-                                      ? m_aboveShaderObjectLayer->getRotation()
-                                      : 0.f;
-    CCPoint origAboveShaderObjPos =
-        m_aboveShaderObjectLayer ? m_aboveShaderObjectLayer->getPosition()
-                                 : CCPoint{0, 0};
+    NodeTransformSnapshot aboveShaderSnap;
+    aboveShaderSnap.save(m_aboveShaderObjectLayer);
 
-    bool hasBg = m_background != nullptr;
-    CCPoint origBgPos = hasBg ? m_background->getPosition() : CCPoint{0, 0};
-    float origBgScaleX = hasBg ? m_background->getScaleX() : 1.f;
-    float origBgScaleY = hasBg ? m_background->getScaleY() : 1.f;
-    float origBgRot = hasBg ? m_background->getRotation() : 0.f;
+    NodeTransformSnapshot bgSnap;
+    bgSnap.save(m_background);
 
     bool dead = m_playerDied;
     auto timing = math_ceiling::getDisplayAlignedTiming(getCurrentTimestamp());
@@ -1039,7 +1077,7 @@ class $modify(MyBGL, GJBaseGameLayer) {
         double dtSec64 = dtSeconds * timeScale;
         if (g_enableCamQuintic && m_fields->camTracker.hasHistory &&
             dtSec64 > 1e-6) {
-          math_ceiling::Vec2d origObj64(origObj);
+          math_ceiling::Vec2d origObj64(objLayerSnap.position);
           math_ceiling::Vec2d targetObj64(m_objectLayer->getPosition());
           math_ceiling::Vec2d v1 = (targetObj64 - origObj64) * (1.0 / dtSec64);
           math_ceiling::Vec2d a1 =
@@ -1082,35 +1120,15 @@ class $modify(MyBGL, GJBaseGameLayer) {
     if (cameraExtrapolated) {
       restoreCameraState(camState);
       m_gameState = origGameState;
-      if (hasObj) {
-        m_objectLayer->setPosition(origObj);
-        m_objectLayer->setScaleX(origObjScaleX);
-        m_objectLayer->setScaleY(origObjScaleY);
-        m_objectLayer->setRotation(origObjRot);
-      }
+      objLayerSnap.restore();
       restoreGroundState(m_groundLayer, groundState1);
       restoreGroundState(m_groundLayer2, groundState2);
       restoreNodePositions(m_fields->m_savedGroundChildren1, m_groundLayer);
       restoreNodePositions(m_fields->m_savedGroundChildren2, m_groundLayer2);
       restoreNodePositions(m_fields->m_savedMiddleground, m_middleground);
-      if (hasBg) {
-        m_background->setPosition(origBgPos);
-        m_background->setScaleX(origBgScaleX);
-        m_background->setScaleY(origBgScaleY);
-        m_background->setRotation(origBgRot);
-      }
-      if (m_inShaderObjectLayer) {
-        m_inShaderObjectLayer->setPosition(origInShaderObjPos);
-        m_inShaderObjectLayer->setScaleX(origInShaderObjScaleX);
-        m_inShaderObjectLayer->setScaleY(origInShaderObjScaleY);
-        m_inShaderObjectLayer->setRotation(origInShaderObjRot);
-      }
-      if (m_aboveShaderObjectLayer) {
-        m_aboveShaderObjectLayer->setPosition(origAboveShaderObjPos);
-        m_aboveShaderObjectLayer->setScaleX(origAboveShaderObjScaleX);
-        m_aboveShaderObjectLayer->setScaleY(origAboveShaderObjScaleY);
-        m_aboveShaderObjectLayer->setRotation(origAboveShaderObjRot);
-      }
+      bgSnap.restore();
+      inShaderSnap.restore();
+      aboveShaderSnap.restore();
     }
     if (hasP1 && simulatedP1) {
       m_player1->CCNode::setPosition(origP1);
