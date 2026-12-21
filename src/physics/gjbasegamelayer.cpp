@@ -45,10 +45,14 @@ float redirectPlayerForce(PlayerObject *player, float force,
 
   cocos2d::CCPoint p = velocityCoords;
 
-  float idk = force * 0.017453292f - atan2f(velocityCoords.y, velocityCoords.x);
-  if (idk != 0.0f) {
-    float v11 = std::sin(idk);
-    float v12 = std::cos(idk);
+  // Angle (radians) between the requested force direction and the player's
+  // current velocity vector; rotating velocityCoords by this below is what
+  // actually redirects the velocity toward `force`'s direction.
+  float redirectAngleRadians =
+      force * 0.017453292f - atan2f(velocityCoords.y, velocityCoords.x);
+  if (redirectAngleRadians != 0.0f) {
+    float v11 = std::sin(redirectAngleRadians);
+    float v12 = std::cos(redirectAngleRadians);
 
     p = cocos2d::CCPoint{
         (float)(velocityCoords.x * v11) - (float)(velocityCoords.y * v12),
@@ -101,10 +105,12 @@ void teleportPlayer(GJBaseGameLayer *pl, TeleportPortalObject *object,
       if (groupLength > 0) {
         int idx = 0;
         if (groupLength > 1) {
-          float someFloat = (float)rand() / (float)RAND_MAX;
-          if (someFloat >= 1.0f)
-            someFloat = 0.0f;
-          idx = static_cast<int>(someFloat * groupLength);
+          // Picks a uniformly random destination among several teleport
+          // portals sharing the same target group ID.
+          float randomFraction = (float)rand() / (float)RAND_MAX;
+          if (randomFraction >= 1.0f)
+            randomFraction = 0.0f;
+          idx = static_cast<int>(randomFraction * groupLength);
         }
 
         destination = static_cast<TeleportPortalObject *>(
