@@ -19,7 +19,7 @@ jobs:
           os: windows-latest
 
         - name: iOS
-          os: macos-15
+          os: macos-latest
           target: iOS
 
         - name: Android32
