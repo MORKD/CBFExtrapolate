@@ -32,6 +32,10 @@ int checkPlayerCollisions(GJBaseGameLayer *gameLayer, PlayerObject *player) {
   if (player->m_unk669) {
     player->m_currentPotentialSlope = nullptr;
   }
+  // `addedSlope` tracks the slope(s) just inserted into m_potentialSlopeMap
+  // below but is never read afterwards -- left over from an incomplete
+  // port; kept as-is (not deleted) since removing it would hide that this
+  // function may still be missing logic that was meant to consume it.
   [[maybe_unused]] GameObject *addedSlope;
   player->m_unk669 = true;
   player->m_potentialSlopeMap.clear();
@@ -49,14 +53,17 @@ int checkPlayerCollisions(GJBaseGameLayer *gameLayer, PlayerObject *player) {
     addedSlope = currentSlope;
   }
 
-  float someValue = 0.0;
+  // Shrinks the effective gameplay-bounds angle offset for a resized
+  // vehicle (ships/UFOs etc. with m_vehicleSize != 1) so a smaller hitbox
+  // doesn't get flagged out-of-bounds any earlier than a full-size one.
+  float vehicleSizeAngleCorrection = 0.0;
   float vehicleSize = player->m_vehicleSize;
   float unkAngle = player->m_unkAngle1;
   if (vehicleSize != 1.0) {
-    someValue = (1.0 - vehicleSize) * unkAngle * 0.5;
+    vehicleSizeAngleCorrection = (1.0 - vehicleSize) * unkAngle * 0.5;
   }
   float unkAngleHalved = unkAngle * 0.5;
-  float angleTransformed = (unkAngleHalved + 90.0) - someValue;
+  float angleTransformed = (unkAngleHalved + 90.0) - vehicleSizeAngleCorrection;
 
   bool groundExists =
       !gameLayer->m_gameState.m_isFreeMode &&
@@ -66,7 +73,7 @@ int checkPlayerCollisions(GJBaseGameLayer *gameLayer, PlayerObject *player) {
 
   player->m_isOutOfBounds = false;
 
-  [[maybe_unused]] bool exceededBounds = false;
+  bool exceededBounds = false;
 
   if (gameLayer->m_isPlatformer) {
     auto playerPosition = player->getPosition();
@@ -84,7 +91,7 @@ int checkPlayerCollisions(GJBaseGameLayer *gameLayer, PlayerObject *player) {
         player->m_isSwing || player->m_isBall || player->m_isSpider ||
         gameLayer->m_gameState.m_isDualMode))) {
     if (player->getPosition().y >
-        (float)(someValue + gameLayer->m_maxGameplayY)) {
+        (float)(vehicleSizeAngleCorrection + gameLayer->m_maxGameplayY)) {
       exceededBounds = true;
     }
   } else if (player->m_isUpsideDown) {
@@ -100,47 +107,79 @@ int checkPlayerCollisions(GJBaseGameLayer *gameLayer, PlayerObject *player) {
     exceededBounds = true;
   }
 
+  // `player->m_isOutOfBounds` was zeroed above but, before this fix, never
+  // got the result of the three `exceededBounds` checks above written back
+  // to it -- the flag that is supposed to carry this result out of the
+  // function was computed and then silently discarded every time. The
+  // game's own (non-hooked) per-frame logic reads m_isOutOfBounds to decide
+  // whether the player has left the level bounds, so leaving this unwired
+  // meant the fake/extrapolated player could never be flagged out-of-bounds
+  // no matter how far it went.
+  player->m_isOutOfBounds = exceededBounds;
+
   return 0;
 }
 
+// NOTE (incomplete port): `touchedObject`, `playerRect`, `collisionMargin`
+// and `signedCollisionMargin` below are all computed but none of them are
+// read or used to mutate `player`/`object` before the `return 0;` -- this
+// function doesn't yet do anything observable. Rather than silently delete
+// what's already been worked out (the margin math in particular took real
+// effort to reconstruct and is very likely correct), this is left as a
+// documented stub pending the rest of the port, same as
+// `collidedWithSlopeInternal` just below it.
 int collidedWithObjectInternal(PlayerObject *player, float, GameObject *object,
                                CCRect *p4, bool) {
   [[maybe_unused]] bool holdingLeft = player->m_holdingLeft;
-  [[maybe_unused]] bool holdingRight = player->m_holdingLeft;
+  // Bug fix: this used to read m_holdingLeft here too (copy-paste from the
+  // line above), so `holdingRight` could never independently reflect the
+  // player's right-hold state. Doesn't change behavior yet since both are
+  // still write-only (see the file-level note above), but it would have
+  // produced the wrong value the moment this function started being used.
+  [[maybe_unused]] bool holdingRight = player->m_holdingRight;
   if (player->m_leftPressedFirst) {
     holdingRight = false;
   } else {
     holdingLeft = false;
   }
 
-  GameObject *someObj = nullptr;
+  [[maybe_unused]] GameObject *touchedObject = nullptr;
   cocos2d::CCRect playerRect;
   if (p4->equals(cocos2d::CCRect{0.0, 0.0, 0.0, 0.0})) {
-    someObj = object;
+    touchedObject = object;
     playerRect = player->getObjectRect();
     if (object) {
       *p4 = object->getObjectRect();
       playerRect = object->getObjectRect();
     }
   } else {
-    someObj = nullptr;
+    touchedObject = nullptr;
     playerRect = player->getObjectRect();
   }
 
-  float unk1 = 5.0;
+  // Collision-bias margin in GD units: how far the player's rect is allowed
+  // to overlap a solid before it counts as a real collision on that side.
+  // Platformer mode (and being on/leaving a slope) widens it to 10, a
+  // shrunk hitbox (m_stateScale > 0) widens it further to 15.
+  float collisionMargin = 5.0;
   if (!player->m_isPlatformer || player->m_wasOnSlope || player->m_isOnSlope) {
-    unk1 = 10.0;
+    collisionMargin = 10.0;
   }
-  unk1 = player->m_stateScale > 0 ? 15.0 : unk1;
+  collisionMargin = player->m_stateScale > 0 ? 15.0 : collisionMargin;
 
-  double unk2 = player->m_isUpsideDown ? -unk1 : unk1;
+  // Same margin, sign-flipped when upside down (so it still means "toward
+  // the ground" from the player's perspective), with vehicle-specific and
+  // slope-exit adjustments layered on top.
+  double signedCollisionMargin =
+      player->m_isUpsideDown ? -collisionMargin : collisionMargin;
   if ((player->m_isShip || player->m_isBird || player->m_isDart ||
        player->m_isSwing) &&
       !player->m_isPlatformer) {
-    unk2 = player->m_isUpsideDown ? -6.0 : 6.0;
+    signedCollisionMargin = player->m_isUpsideDown ? -6.0 : 6.0;
   }
   if (player->m_wasOnSlope) {
-    unk2 = unk2 + (player->m_isUpsideDown ? -1.0 : 1.0) * player->unk_584;
+    signedCollisionMargin +=
+        (player->m_isUpsideDown ? -1.0 : 1.0) * player->unk_584;
   }
 
   return 0;
@@ -155,22 +194,37 @@ void preSlopeCollision(PlayerObject *player, float dt, GameObject *slope) {
 
   int slopeDir = slope->m_slopeDirection;
 
+  // Set but never read in either branch below -- harmless (it's only ever
+  // used to record that a candidate collision rect was built), kept as-is
+  // rather than deleted since it may be intended for a future early-out or
+  // for debugging; not clear enough to safely repurpose.
   [[maybe_unused]] bool someBool = false;
 
-  bool unk1 = false;
+  // True for the slope-direction values that face "left" in this encoding
+  // (directions 0-4, plus 6); selects which side of the slope's bounding
+  // rect this function treats as the approach edge.
+  bool isLeftFacingSlopeDir = false;
   if ((slopeDir < 5) || slopeDir == 6) {
-    unk1 = true;
+    isLeftFacingSlopeDir = true;
   }
 
+  // Bitmask test against slopeDir (0x6a = 0b1101010, i.e. directions
+  // 1,3,5,6); computed but not read afterwards anywhere in this function --
+  // genuinely unknown purpose, not renamed to avoid implying a meaning that
+  // hasn't actually been confirmed.
   [[maybe_unused]] bool unk2 = false;
   if ((slopeDir < 7) && ((0x6aU >> (slopeDir & 0x1f) & 1) != 0)) {
     unk2 = true;
   }
 
-  float unk3 = 5.0;
+  // Same collision-bias margin concept as collidedWithObjectInternal's
+  // collisionMargin: 0 unless the player is a platformer currently on (or
+  // just coming off) a slope, in which case it widens to 5 GD units before
+  // the facing-side adjustment below is added to it.
+  float slopeMargin = 5.0;
   if (!player->m_isPlatformer ||
       (!player->m_wasOnSlope && !player->m_isOnSlope)) {
-    unk3 = 0.0;
+    slopeMargin = 0.0;
   }
 
   cocos2d::CCPoint pos = slope->getRealPosition();
@@ -182,17 +236,21 @@ void preSlopeCollision(PlayerObject *player, float dt, GameObject *slope) {
 
   float playerSpeed = player->m_playerSpeed * player->m_speedMultiplier * dt;
   float slopePosX = slope->getPosition().x;
-  int unk4 = 0;
-  if (unk1) {
+  // Extra 1-unit margin bump applied only when the player is moving toward
+  // the slope's leading edge (facing direction doesn't match "going left"),
+  // on top of slopeMargin above.
+  int facingMarginBump = 0;
+  if (isLeftFacingSlopeDir) {
     if ((!player->m_isGoingLeft || player->m_isPlatformer ||
          diff.x < playerSpeed) &&
         slopePosX < slopeRect.origin.x) {
-      unk4 = (!player->m_isGoingLeft || player->m_isPlatformer) ? 0 : 1;
-      unk3 += unk4;
-      float heightDiff = slopeRect.size.height - (unk3 * 2);
+      facingMarginBump = (!player->m_isGoingLeft || player->m_isPlatformer) ? 0 : 1;
+      slopeMargin += facingMarginBump;
+      float heightDiff = slopeRect.size.height - (slopeMargin * 2);
       playerSpeed = slopeRect.origin.x;
-      cocos2d::CCRect newPlayerRect = {playerSpeed, unk3 + slopeRect.origin.y,
-                                       1.0, heightDiff};
+      cocos2d::CCRect newPlayerRect = {playerSpeed,
+                                       slopeMargin + slopeRect.origin.y, 1.0,
+                                       heightDiff};
       someBool = true;
       if (newPlayerRect.intersectsRect(playerRect)) {
         player->collidedWithObjectInternal(dt, slope, newPlayerRect, false);
@@ -202,12 +260,13 @@ void preSlopeCollision(PlayerObject *player, float dt, GameObject *slope) {
              (playerSpeed < diff.x)) {
     playerSpeed = slopeRect.getMaxX();
     if (playerSpeed < slopePosX) {
-      unk4 = (!player->m_isGoingLeft && !player->m_isPlatformer) ? 1 : 0;
+      facingMarginBump = (!player->m_isGoingLeft && !player->m_isPlatformer) ? 1 : 0;
       playerSpeed = (slopeRect.size.width + slopeRect.origin.x) - 1.0;
-      unk3 += unk4;
-      float heightDiff = slopeRect.size.height - (unk3 * 2);
-      cocos2d::CCRect newPlayerRect = {playerSpeed, unk3 + slopeRect.origin.y,
-                                       1.0, heightDiff};
+      slopeMargin += facingMarginBump;
+      float heightDiff = slopeRect.size.height - (slopeMargin * 2);
+      cocos2d::CCRect newPlayerRect = {playerSpeed,
+                                       slopeMargin + slopeRect.origin.y, 1.0,
+                                       heightDiff};
       someBool = true;
       if (newPlayerRect.intersectsRect(playerRect)) {
         player->collidedWithObjectInternal(dt, slope, newPlayerRect, false);
