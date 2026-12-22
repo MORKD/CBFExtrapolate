@@ -31,7 +31,34 @@ static double g_springHalfLifeMs = 1.2;
 static bool g_enableRotHermite = true;
 static bool g_enableCamQuintic = true;
 
+// The GD version this build's PlayerObject field layout was hand-verified
+// against (see the "Bindings contract" comment above CBF_SYNCED_PLAYER_FIELDS
+// further down) -- keep this in sync with mod.json's "gd" value whenever that
+// changes. This is deliberately a *runtime* check on top of
+// CBF_SYNCED_PLAYER_FIELDS's compile-time one: the compile-time check only
+// catches a field being renamed/removed outright, but Geode bindings have
+// shipped silent offset/ABI corrections before without renaming anything, so
+// this still compiles clean while reading the wrong memory. A version
+// mismatch here is the earliest, loudest signal that syncFakePlayer and the
+// rest of physics/* need re-verifying against the new
+// geode-sdk/bindings GeometryDash.bro before this build should be trusted.
+constexpr const char *kVerifiedGDVersion = "2.2081";
+
 $on_mod(Loaded) {
+  if (auto actualGDVersion = Loader::get()->getGameVersion();
+      actualGDVersion != kVerifiedGDVersion) {
+    geode::log::warn(
+        "[CBFExtrapolate] Running against GD {}, but this build's player "
+        "field sync (syncFakePlayer / CBF_SYNCED_PLAYER_FIELDS in main.cpp) "
+        "and physics/* were only hand-verified against GD {}. The mod will "
+        "still load, but if GD's PlayerObject layout changed underneath this "
+        "version, extrapolated physics can be subtly wrong without crashing "
+        "or failing to compile. Re-verify against the matching "
+        "geode-sdk/bindings GeometryDash.bro before trusting this build on "
+        "this GD version.",
+        actualGDVersion, kVerifiedGDVersion);
+  }
+
   g_softToggle = Mod::get()->getSettingValue<bool>("soft-toggle");
   listenForSettingChanges<bool>("soft-toggle",
                                 [](bool value) { g_softToggle = value; });
@@ -111,15 +138,19 @@ struct PlayerState {
 //      lives in that one list, and nowhere else.
 //   2. If a field was renamed or removed upstream, CBF_SYNCED_PLAYER_FIELDS
 //      (and the hand-written special cases right after it in syncFakePlayer)
-//      will fail to COMPILE against the new bindings, which is exactly the
-//      "fail loud instead of silently drifting" behavior we want here --
-//      there's no separate runtime check to keep in sync, because the
-//      compiler already is the check.
-//   3. The particle/trail field list a little further down (candidates[] in
-//      shiftTrailAndParticleNodes) has no such compile-time guard since it
+//      will fail to COMPILE against the new bindings -- that's the loud,
+//      immediate signal for a renamed/removed field.
+//   3. A field that instead silently changed offset/meaning without being
+//      renamed would still compile clean, which the kVerifiedGDVersion
+//      runtime check right above (in $on_mod(Loaded)) exists to catch: it
+//      logs a warning the moment the mod runs against a GD build other than
+//      the one this file was last verified against, even though nothing
+//      failed to build.
+//   4. The particle/trail field list a little further down (candidates[] in
+//      shiftTrailAndParticleNodes) has no compile-time guard at all since it
 //      reads CCNode* pointers that exist on every GD build regardless of
 //      version; re-verify those field names by hand against the new .bro
-//      instead.
+//      instead, and bump kVerifiedGDVersion once you have.
 #define CBF_SYNCED_PLAYER_FIELDS(X)                                          \
   X(m_position)                                                              \
   X(m_positionX)                                                             \
@@ -1455,4 +1486,3 @@ class $modify(MyGJGroundLayer, GJGroundLayer) {
       GJGroundLayer::fadeOutGround(duration);
   }
 };
-
