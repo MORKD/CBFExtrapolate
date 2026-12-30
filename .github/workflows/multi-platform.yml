@@ -18,8 +18,12 @@ jobs:
         - name: Windows
           os: windows-latest
 
+        - name: Mac
+          os: macos-15-intel
+          target: MacOS
+
         - name: iOS
-          os: macos-latest
+          os: macos-15-intel
           target: iOS
 
         - name: Android32
