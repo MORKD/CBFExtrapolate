@@ -6,6 +6,20 @@
 // *.mm sources for the iOS target -- see the note sent alongside this file;
 // without that change this file is simply never compiled, and smoothing.hpp
 // falls back to its previous EMA-polling approximation automatically.
+//
+// GEODE_IS_IOS is defined by Geode's own headers (DefaultInclude.hpp,
+// pulled in transitively by Geode.hpp), not by the compiler or CMake
+// directly. smoothing.hpp includes <Geode/Geode.hpp> before checking this
+// macro, so its #ifdef GEODE_IS_IOS block -- and the cbfDisplayLinkStart/
+// cbfDisplayLinkGetState calls inside it -- are correctly compiled in on
+// iOS. This file used to skip that include and go straight to the Apple
+// frameworks below, so GEODE_IS_IOS was never defined here on any
+// platform: the #ifdef below was always false, this whole file compiled
+// down to nothing, and iOS linking failed with "Undefined symbols ...
+// _cbfDisplayLinkGetState / _cbfDisplayLinkStart" once smoothing.hpp's
+// (correctly-guarded) calls had nothing to link against. Must come first.
+#include <Geode/Geode.hpp>
+
 #ifdef GEODE_IS_IOS
 
 #import <Foundation/Foundation.h>
